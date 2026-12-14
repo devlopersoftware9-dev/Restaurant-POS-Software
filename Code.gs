@@ -25,7 +25,7 @@
 
 const SPREADSHEET_ID = '';            // leave empty when the script is bound to the sheet
 const DT_FMT = 'yyyy-MM-dd HH:mm:ss';
-const SCHEMA_VERSION = 'v3.1';
+const SCHEMA_VERSION = 'v3.2';
 const SESSION_SECONDS = 21600;        // 6 hours (CacheService maximum)
 const EPS = 0.00001;
 
@@ -43,14 +43,19 @@ const SCHEMA = {
   Deal_Items:      ['Deal_ID', 'Item_ID', 'Qty'],
   Orders:          ['Order_ID', 'Order_No', 'Branch_ID', 'Date', 'Order_Type', 'Table_No', 'Customer', 'Phone',
                     'Subtotal', 'Discount', 'Tax', 'Total', 'Cost', 'Status', 'Pay_Method', 'Paid_Amount', 'Change_Due',
-                    'Order_Taker', 'Cashier', 'Paid_At', 'Note'],
+                    'Order_Taker', 'Cashier', 'Paid_At', 'Note', 'Session_ID'],
   Order_Details:   ['Detail_ID', 'Order_ID', 'Type', 'Ref_ID', 'Name', 'Qty', 'Price', 'Subtotal', 'Cost'],
   Vendors:         ['Vendor_ID', 'Vendor_Name', 'Phone', 'Address', 'Opening_Balance', 'Active', 'Note'],
   Purchase_Bills:  ['Bill_ID', 'Bill_No', 'Branch_ID', 'Vendor_ID', 'Bill_Date', 'Total', 'Note', 'Created_By', 'Created_At'],
   Purchase_Lines:  ['Line_ID', 'Bill_ID', 'Material_ID', 'Qty', 'Unit', 'Qty_Stock', 'Rate', 'Amount'],
   Vendor_Payments: ['Payment_ID', 'Vendor_ID', 'Branch_ID', 'Pay_Date', 'Amount', 'Method', 'Reference', 'Bill_ID', 'Note', 'Created_By', 'Created_At'],
   Expenses:        ['Expense_ID', 'Branch_ID', 'Exp_Date', 'Category', 'Amount', 'Method', 'Paid_To', 'Note', 'Created_By', 'Created_At'],
-  Capital_Entries: ['Entry_ID', 'Entry_Date', 'Type', 'Amount', 'Method', 'Note', 'Created_By', 'Created_At']
+  Capital_Entries: ['Entry_ID', 'Entry_Date', 'Type', 'Amount', 'Method', 'Note', 'Created_By', 'Created_At'],
+  Cash_Sessions:   ['Session_ID', 'Branch_ID', 'User_ID', 'Username', 'Opened_At', 'Opening_Cash', 'Opening_Notes', 'Status',
+                    'Closed_At', 'Closed_By', 'Cash_Sales', 'Cash_In', 'Cash_Out', 'Expected_Cash', 'Counted_Cash', 'Closing_Notes',
+                    'Difference', 'Fine', 'Note'],
+  Cash_Moves:      ['Move_ID', 'Session_ID', 'Branch_ID', 'Date', 'Type', 'Purpose', 'Amount', 'Ref_ID', 'Note', 'User'],
+  Staff_Ledger:    ['Entry_ID', 'User_ID', 'Branch_ID', 'Entry_Date', 'Type', 'Amount', 'Method', 'Ref_ID', 'Note', 'Created_By', 'Created_At']
 };
 
 const DEFAULT_SETTINGS = {
@@ -64,7 +69,11 @@ const DEFAULT_SETTINGS = {
   Pay_Methods: 'Cash,Card,Online,Credit',
   Expense_Categories: 'Salaries,Rent,Electricity,Gas,Water,Maintenance,Fuel,Marketing,Misc',
   Opening_Cash: '0',          // cash in hand on the day the system was started (for the balance sheet)
-  Opening_Bank: '0'           // bank balance on the day the system was started
+  Opening_Bank: '0',          // bank balance on the day the system was started
+  Denominations: '5000,1000,500,100,50,20,10',   // notes counted at drawer opening / closing (coins are one amount)
+  Short_Fine_Percent: '100',  // cash SHORT at closing: this % of the shortage is charged to the cashier
+  Excess_Fine_Percent: '50',  // cash EXCESS at closing: this % of the excess is charged to the cashier (the cash is still handed over)
+  Require_Cash_Session: 'Yes' // a Cashier must open the cash drawer before taking payments
 };
 
 // [Unit_Name, Base_Unit, Factor]  Factor = how many BASE units are in 1 of this unit
@@ -351,6 +360,15 @@ const ACTIONS = {
   getReport:       { perm: 'reports', fn: getReport_ },
   getStockReport:  { perm: 'reports', fn: getStockReport_ },
   getBalanceSheet: { perm: 'reports', fn: getBalanceSheet_ },
+  // cash management
+  getDrawer:       { perm: 'cashier', fn: getDrawer_ },
+  openDrawer:      { perm: 'cashier', write: true, fn: openDrawer_ },
+  cashMove:        { perm: 'cashier', write: true, fn: cashMove_ },
+  closeDrawer:     { perm: 'cashier', write: true, fn: closeDrawer_ },
+  getSessions:     { perm: 'reports', fn: getSessions_ },
+  getStaffAccounts:{ perm: 'reports', fn: getStaffAccounts_ },
+  getStaffLedger:  { fn: getStaffLedger_ },
+  saveStaffEntry:  { perm: 'admin', write: true, fn: saveStaffEntry_ },
   getCapital:      { perm: 'accounts', fn: getCapital_ },
   saveCapital:     { perm: 'admin', write: true, fn: saveCapital_ },
   deleteCapital:   { perm: 'admin', write: true, fn: deleteCapital_ },
@@ -406,7 +424,8 @@ function boot_(ctx) {
     menu: menu,
     deals: deals,
     pending: bid === 'ALL' ? [] : ordersList_(function (o) { return o.Status === 'Pending' && o.Branch_ID === bid; }),
-    roles: ROLES
+    roles: ROLES,
+    session: (function () { const x = openSessionOf_(u.User_ID); return x ? { id: x.Session_ID, branchId: x.Branch_ID, openedAt: x.Opened_At, opening: num_(x.Opening_Cash) } : null; })()
   };
   if (all || perms.indexOf('accounts') !== -1 || perms.indexOf('purchases') !== -1) out.vendors = vendorsWithBalance_();
   if (all) out.users = read_('Users').map(function (x) {
@@ -877,6 +896,9 @@ function payOrder_(p, ctx) {
   if (order.Status !== 'Pending') throw new Error('This order is already ' + order.Status + '.');
   if (ctx.user.Role !== 'Admin' && str_(ctx.user.Branch_ID) && order.Branch_ID !== str_(ctx.user.Branch_ID)) throw new Error('This order belongs to another branch.');
   const method = str_(p.payMethod) || 'Cash';
+  const sess = openSessionOf_(ctx.user.User_ID);
+  if (sess && sess.Branch_ID !== order.Branch_ID) throw new Error('Your cash drawer is open in another branch. Close it first.');
+  if (!sess && ctx.user.Role === 'Cashier' && yes_(settings_().Require_Cash_Session)) throw new Error('Open your cash drawer (Cash Drawer page) before taking payments.');
   const details = read_('Order_Details').filter(function (d) { return d.Order_ID === order.Order_ID; });
   const M = salesModel_();
   const pr = pricing_(num_(order.Subtotal), p.discount, p.discType, settings_().Tax_Percent);
@@ -899,7 +921,7 @@ function payOrder_(p, ctx) {
   bk.commit();
   Object.keys(lineCost).forEach(function (row) { update_('Order_Details', Number(row), { Cost: lineCost[row] }); });
   update_('Orders', order._row, { Discount: pr.discount, Tax: pr.tax, Total: pr.total, Cost: r2_(cost), Status: 'Paid', Pay_Method: method,
-    Paid_Amount: paid, Change_Due: r2_(Math.max(paid - pr.total, 0)), Cashier: str_(ctx.user.Username), Paid_At: date });
+    Paid_Amount: paid, Change_Due: r2_(Math.max(paid - pr.total, 0)), Cashier: str_(ctx.user.Username), Paid_At: date, Session_ID: sess ? sess.Session_ID : '' });
   const receipt = ordersList_(function (o) { return o.Order_ID === order.Order_ID; })[0];
   return { receipt: receipt, boot: boot_(ctx) };
 }
@@ -1231,13 +1253,17 @@ function getReport_(p, ctx) {
   read_('Stock_Moves').forEach(function (m) {
     if (inBr(m.Branch_ID) && m.Date >= from && m.Date <= to && (m.Type === 'WASTAGE' || m.Type === 'COUNT')) wastage -= num_(m.Value);
   });
+  let overShort = 0, fines = 0;
+  read_('Cash_Sessions').forEach(function (x) { const d = dateOnly_(x.Closed_At); if (x.Status === 'Closed' && inBr(x.Branch_ID) && d >= p.from && d <= p.to) overShort += num_(x.Difference); });
+  read_('Staff_Ledger').forEach(function (x) { const d = dateOnly_(x.Entry_Date); if (inBr(x.Branch_ID) && d >= p.from && d <= p.to) fines += staffSign_(x.Type, 'income') * num_(x.Amount); });
   const rr = function (o) { Object.keys(o).forEach(function (k) { if (typeof o[k] === 'number') o[k] = r2_(o[k]); }); return o; };
   return {
+    cashOverShort: r2_(overShort), cashierFines: r2_(fines),
     sales: r2_(sales), grossSales: r2_(gross), discount: r2_(disc), tax: r2_(tax), cost: r2_(cost),
     netSalesExTax: r2_(sales - tax),
     grossProfit: r2_(sales - tax - cost),
     grossMargin: sales - tax > 0 ? Math.round((sales - tax - cost) / (sales - tax) * 1000) / 10 : 0, expenses: r2_(expTotal), wastage: r2_(wastage),
-    netProfit: r2_(sales - tax - cost - expTotal - wastage),
+    netProfit: r2_(sales - tax - cost - expTotal - wastage + overShort + fines),
     orders: orders.length, paidOrders: paid.length,
     cancelled: orders.filter(function (o) { return o.Status === 'Cancelled'; }).length,
     voided: orders.filter(function (o) { return o.Status === 'Void'; }).length,
@@ -1324,18 +1350,27 @@ function getBalanceSheet_(p) {
   let vendorOpening = 0, bills = 0;
   read_('Vendors').forEach(function (v) { vendorOpening += num_(v.Opening_Balance); });
   read_('Purchase_Bills').forEach(function (b) { if (dateOnly_(b.Bill_Date) <= asOf) bills += num_(b.Total); });
-  const cash = oc + capCash + cashIn - vpCash - exCash, bank = ob + capBank + bankIn - vpBank - exBank;
+  let overShort = 0, fines = 0, staffRec = 0, recCash = 0, recBank = 0;
+  read_('Cash_Sessions').forEach(function (x) { if (x.Status === 'Closed' && dateOnly_(x.Closed_At) <= asOf) overShort += num_(x.Difference); });
+  read_('Staff_Ledger').forEach(function (x) {
+    if (dateOnly_(x.Entry_Date) > asOf) return;
+    const a = num_(x.Amount);
+    fines += staffSign_(x.Type, 'income') * a;
+    staffRec += staffSign_(x.Type, 'balance') * a;
+    if (x.Type === 'Recovery') { if (isCash_(x.Method)) recCash += a; else recBank += a; }
+  });
+  const cash = oc + capCash + cashIn - vpCash - exCash + overShort + recCash, bank = ob + capBank + bankIn - vpBank - exBank + recBank;
   const payables = vendorOpening + bills - vpCash - vpBank;
-  const profit = sales - tax - cogs - expenses - loss;
+  const profit = sales - tax - cogs - expenses - loss + overShort + fines;
   const openingEquity = oc + ob + openingStock - vendorOpening;
-  const assets = cash + bank + receivable + inventory, liab = payables + tax;
+  const assets = cash + bank + receivable + staffRec + inventory, liab = payables + tax;
   const rounding = r2_(assets - liab - (openingEquity + capital - drawings + profit));
   const out = {
     asOf: asOf,
-    assets: [['Cash in hand', cash], ['Bank / card / online', bank], ['Customer receivable (credit sales)', receivable], ['Inventory (raw material at weighted average cost)', inventory]],
+    assets: [['Cash in hand', cash], ['Bank / card / online', bank], ['Customer receivable (credit sales)', receivable], ['Cashier fines receivable', staffRec], ['Inventory (raw material at weighted average cost)', inventory]],
     liabilities: [['Vendor payables', payables], ['Tax payable', tax]],
     equity: [['Opening balance equity', openingEquity], ['Owner capital added', capital], ['Owner drawings', -drawings], ['Retained profit to date', profit]].concat(Math.abs(rounding) >= 0.01 ? [['Rounding (purchase rates)', rounding]] : []),
-    profit: { sales: r2_(sales - tax), cogs: r2_(cogs), expenses: r2_(expenses), loss: r2_(loss), net: r2_(profit) }
+    profit: { sales: r2_(sales - tax), cogs: r2_(cogs), expenses: r2_(expenses), loss: r2_(loss), overShort: r2_(overShort), fines: r2_(fines), net: r2_(profit) }
   };
   ['assets', 'liabilities', 'equity'].forEach(function (k) { out[k] = out[k].map(function (r) { return { name: r[0], amount: r2_(r[1]) }; }); });
   out.totalAssets = r2_(assets); out.totalLiabilities = r2_(liab);
@@ -1362,6 +1397,186 @@ function deleteCapital_(p) {
   if (!x) throw new Error('Entry not found.');
   deleteRows_('Capital_Entries', [x._row]);
   return { list: getCapital_() };
+}
+
+/* ============================ CASH MANAGEMENT ============================== */
+/*
+ * A cashier OPENS the drawer with the notes in it, takes payments during the shift, records cash
+ * paid in / paid out, and CLOSES it by counting notes again. The cashier never sees sales totals
+ * or the expected cash (blind closing).
+ *   Expected cash = opening + cash sales of the shift + paid in - paid out
+ *   Difference    = counted - expected   (negative = SHORT, positive = EXCESS)
+ *   Fine          = SHORT  x Short_Fine_Percent  /100   (default 100%)
+ *                   EXCESS x Excess_Fine_Percent /100   (default 50%, all excess cash is still handed over)
+ * Fines go to the cashier's account (Staff_Ledger). Admin records recoveries or waives them.
+ */
+function openSessionOf_(userId) {
+  return read_('Cash_Sessions').find(function (x) { return x.User_ID === userId && x.Status === 'Open'; }) || null;
+}
+// how a staff ledger entry affects (income = P&L) or (balance = amount the cashier owes)
+function staffSign_(type, what) {
+  if (type === 'Fine') return 1;
+  if (type === 'Waive') return -1;
+  if (type === 'Recovery') return what === 'balance' ? -1 : 0;
+  return 0;
+}
+function denoms_() { return list_(settings_().Denominations).map(Number).filter(function (n) { return n > 0; }).sort(function (a, b) { return b - a; }); }
+function countNotes_(notes, coins) {
+  let total = 0;
+  const clean = {};
+  denoms_().forEach(function (d) {
+    const n = Math.floor(num_(notes && notes[d]));
+    if (n < 0) throw new Error('Note count cannot be negative.');
+    if (n) { clean[d] = n; total += n * d; }
+  });
+  const c = r2_(num_(coins));
+  if (c < 0) throw new Error('Coins cannot be negative.');
+  if (c) clean.coins = c;
+  return { total: r2_(total + c), json: JSON.stringify(clean) };
+}
+function sessionTotals_(x) {
+  let sales = 0, cin = 0, cout = 0;
+  read_('Orders').forEach(function (o) { if (o.Session_ID === x.Session_ID && o.Status === 'Paid' && isCash_(o.Pay_Method)) sales += num_(o.Total); });
+  read_('Cash_Moves').forEach(function (m) { if (m.Session_ID === x.Session_ID) { if (m.Type === 'In') cin += num_(m.Amount); else cout += num_(m.Amount); } });
+  return { sales: r2_(sales), cin: r2_(cin), cout: r2_(cout), expected: r2_(num_(x.Opening_Cash) + sales + cin - cout) };
+}
+/** Cashier's own drawer: no sales figures are returned. */
+function getDrawer_(p, ctx) {
+  const x = openSessionOf_(ctx.user.User_ID);
+  const br = keyBy_(read_('Branches'), 'Branch_ID');
+  return {
+    denominations: denoms_(),
+    session: x ? { id: x.Session_ID, branch: br[x.Branch_ID] ? str_(br[x.Branch_ID].Branch_Name) : '', branchId: x.Branch_ID, openedAt: x.Opened_At,
+      opening: num_(x.Opening_Cash), notes: JSON.parse(str_(x.Opening_Notes) || '{}'),
+      moves: read_('Cash_Moves').filter(function (m) { return m.Session_ID === x.Session_ID; }).map(function (m) {
+        return { date: m.Date, type: m.Type, purpose: str_(m.Purpose), amount: num_(m.Amount), note: str_(m.Note) };
+      }) } : null,
+    vendors: read_('Vendors').filter(function (v) { return yes_(v.Active); }).map(function (v) { return { id: v.Vendor_ID, name: str_(v.Vendor_Name) }; })
+  };
+}
+/** p = { notes: {5000: n, 1000: n, ...}, coins } */
+function openDrawer_(p, ctx) {
+  const bid = needBranch_(ctx);
+  if (openSessionOf_(ctx.user.User_ID)) throw new Error('Your cash drawer is already open.');
+  const c = countNotes_(p.notes, p.coins);
+  append_('Cash_Sessions', [{ Session_ID: genId_('CS'), Branch_ID: bid, User_ID: ctx.user.User_ID, Username: str_(ctx.user.Username),
+    Opened_At: now_(), Opening_Cash: c.total, Opening_Notes: c.json, Status: 'Open' }]);
+  return { drawer: getDrawer_(p, ctx), boot: boot_(ctx) };
+}
+/** p = { type: 'In'|'Out', purpose: 'Expense'|'Vendor'|'Float'|'Other', amount, category, vendorId, note } */
+function cashMove_(p, ctx) {
+  const x = openSessionOf_(ctx.user.User_ID);
+  if (!x) throw new Error('Open your cash drawer first.');
+  const type = p.type === 'In' ? 'In' : 'Out', amt = r2_(num_(p.amount));
+  if (amt <= 0) throw new Error('Amount must be more than 0.');
+  if (!str_(p.note) && p.purpose !== 'Vendor') throw new Error('Write a reason / note.');
+  let ref = '', purpose = str_(p.purpose) || 'Other';
+  if (type === 'Out' && purpose === 'Expense') {
+    if (!str_(p.category)) throw new Error('Select an expense category.');
+    ref = genId_('EXP');
+    append_('Expenses', [{ Expense_ID: ref, Branch_ID: x.Branch_ID, Exp_Date: today_(), Category: str_(p.category), Amount: amt, Method: 'Cash',
+      Paid_To: '', Note: 'Paid from cash drawer: ' + str_(p.note), Created_By: str_(ctx.user.Username), Created_At: now_() }]);
+  } else if (type === 'Out' && purpose === 'Vendor') {
+    const v = read_('Vendors').find(function (y) { return y.Vendor_ID === p.vendorId; });
+    if (!v) throw new Error('Select a vendor.');
+    ref = genId_('PAY');
+    append_('Vendor_Payments', [{ Payment_ID: ref, Vendor_ID: v.Vendor_ID, Branch_ID: x.Branch_ID, Pay_Date: today_(), Amount: amt, Method: 'Cash',
+      Reference: 'Cash drawer', Bill_ID: '', Note: str_(p.note), Created_By: str_(ctx.user.Username), Created_At: now_() }]);
+    purpose = 'Vendor: ' + str_(v.Vendor_Name);
+  }
+  append_('Cash_Moves', [{ Move_ID: genId_('CM'), Session_ID: x.Session_ID, Branch_ID: x.Branch_ID, Date: now_(), Type: type, Purpose: purpose,
+    Amount: amt, Ref_ID: ref, Note: str_(p.note), User: str_(ctx.user.Username) }]);
+  return { drawer: getDrawer_(p, ctx) };
+}
+/**
+ * Blind closing. p = { notes, coins, note, sessionId? }
+ * A manager/admin can close another cashier's drawer by giving sessionId (they count the cash).
+ */
+function closeDrawer_(p, ctx) {
+  let x;
+  if (p.sessionId) {
+    if (!can_(ctx.user, 'reports')) throw new Error('Only a manager or admin can close another drawer.');
+    x = read_('Cash_Sessions').find(function (y) { return y.Session_ID === p.sessionId && y.Status === 'Open'; });
+  } else x = openSessionOf_(ctx.user.User_ID);
+  if (!x) throw new Error('No open cash drawer.');
+  const c = countNotes_(p.notes, p.coins), t = sessionTotals_(x), set = settings_();
+  const diff = r2_(c.total - t.expected);
+  const fine = diff < 0 ? r2_(-diff * num_(set.Short_Fine_Percent) / 100) : r2_(diff * num_(set.Excess_Fine_Percent) / 100);
+  const date = now_();
+  update_('Cash_Sessions', x._row, { Status: 'Closed', Closed_At: date, Closed_By: str_(ctx.user.Username), Cash_Sales: t.sales, Cash_In: t.cin, Cash_Out: t.cout,
+    Expected_Cash: t.expected, Counted_Cash: c.total, Closing_Notes: c.json, Difference: diff, Fine: fine, Note: str_(p.note) });
+  if (fine > 0) append_('Staff_Ledger', [{ Entry_ID: genId_('SL'), User_ID: x.User_ID, Branch_ID: x.Branch_ID, Entry_Date: date.substring(0, 10), Type: 'Fine',
+    Amount: fine, Method: '', Ref_ID: x.Session_ID, Note: (diff < 0 ? 'Cash short ' : 'Cash excess ') + Math.abs(diff) + ' at closing', Created_By: 'System', Created_At: date }]);
+  const res = { closed: true, counted: c.total, boot: boot_(ctx) };
+  if (can_(ctx.user, 'reports')) { res.expected = t.expected; res.difference = diff; res.fine = fine; }   // cashiers do not see these
+  return res;
+}
+/** p = { from, to, status? } */
+function getSessions_(p, ctx) {
+  const from = isDate_(p.from) ? p.from : today_(), to = isDate_(p.to) ? p.to : today_();
+  const br = keyBy_(read_('Branches'), 'Branch_ID');
+  return read_('Cash_Sessions').filter(function (x) {
+    const d = dateOnly_(x.Opened_At);
+    return (ctx.branchId === 'ALL' || x.Branch_ID === ctx.branchId) && (x.Status === 'Open' || (d >= from && d <= to)) && (!p.status || x.Status === p.status);
+  }).map(function (x) {
+    const t = x.Status === 'Open' ? sessionTotals_(x) : { sales: num_(x.Cash_Sales), cin: num_(x.Cash_In), cout: num_(x.Cash_Out), expected: num_(x.Expected_Cash) };
+    return { id: x.Session_ID, branch: br[x.Branch_ID] ? str_(br[x.Branch_ID].Branch_Name) : '', cashier: str_(x.Username), status: x.Status,
+      openedAt: x.Opened_At, closedAt: x.Closed_At, closedBy: str_(x.Closed_By), opening: num_(x.Opening_Cash), sales: t.sales, cashIn: t.cin, cashOut: t.cout,
+      expected: t.expected, counted: x.Status === 'Closed' ? num_(x.Counted_Cash) : null, difference: x.Status === 'Closed' ? num_(x.Difference) : null,
+      fine: num_(x.Fine), note: str_(x.Note), openingNotes: JSON.parse(str_(x.Opening_Notes) || '{}'), closingNotes: JSON.parse(str_(x.Closing_Notes) || '{}'),
+      moves: read_('Cash_Moves').filter(function (m) { return m.Session_ID === x.Session_ID; }).map(function (m) { return { date: m.Date, type: m.Type, purpose: str_(m.Purpose), amount: num_(m.Amount), note: str_(m.Note) }; }) };
+  }).sort(function (a, b) { return a.openedAt < b.openedAt ? 1 : -1; });
+}
+function staffBalance_(userId) {
+  let fines = 0, rec = 0, waived = 0;
+  read_('Staff_Ledger').forEach(function (x) {
+    if (x.User_ID !== userId) return;
+    if (x.Type === 'Fine') fines += num_(x.Amount); else if (x.Type === 'Recovery') rec += num_(x.Amount); else if (x.Type === 'Waive') waived += num_(x.Amount);
+  });
+  return { fines: r2_(fines), recovered: r2_(rec), waived: r2_(waived), balance: r2_(fines - rec - waived) };
+}
+function getStaffAccounts_() {
+  const br = keyBy_(read_('Branches'), 'Branch_ID');
+  const sess = {};
+  read_('Cash_Sessions').forEach(function (x) {
+    const s = sess[x.User_ID] = sess[x.User_ID] || { shifts: 0, short: 0, excess: 0 };
+    if (x.Status !== 'Closed') return;
+    s.shifts++;
+    if (num_(x.Difference) < 0) s.short += -num_(x.Difference); else s.excess += num_(x.Difference);
+  });
+  return read_('Users').filter(function (u) { return u.Role === 'Cashier' || sess[u.User_ID]; }).map(function (u) {
+    const s = sess[u.User_ID] || { shifts: 0, short: 0, excess: 0 };
+    return Object.assign({ userId: u.User_ID, username: str_(u.Username), name: str_(u.Full_Name), role: u.Role, branch: br[u.Branch_ID] ? str_(br[u.Branch_ID].Branch_Name) : 'All',
+      shifts: s.shifts, short: r2_(s.short), excess: r2_(s.excess) }, staffBalance_(u.User_ID));
+  });
+}
+/** p = { userId? } : without userId (or without permission) a user sees only their own account. */
+function getStaffLedger_(p, ctx) {
+  const uid = p.userId && can_(ctx.user, 'reports') ? p.userId : ctx.user.User_ID;
+  const u = read_('Users').find(function (x) { return x.User_ID === uid; });
+  if (!u) throw new Error('User not found.');
+  let bal = 0;
+  const rows = read_('Staff_Ledger').filter(function (x) { return x.User_ID === uid; })
+    .sort(function (a, b) { return str_(a.Created_At) < str_(b.Created_At) ? -1 : 1; })
+    .map(function (x) {
+      bal = r2_(bal + staffSign_(x.Type, 'balance') * num_(x.Amount));
+      return { date: dateOnly_(x.Entry_Date), type: x.Type, amount: num_(x.Amount), method: str_(x.Method), note: str_(x.Note), by: str_(x.Created_By), balance: bal };
+    });
+  return Object.assign({ username: str_(u.Username), name: str_(u.Full_Name), rows: rows.reverse() }, staffBalance_(uid));
+}
+/** p = { userId, type: 'Fine'|'Recovery'|'Waive', date, amount, method, note } */
+function saveStaffEntry_(p, ctx) {
+  const u = read_('Users').find(function (x) { return x.User_ID === p.userId; });
+  if (!u) throw new Error('Select a user.');
+  if (['Fine', 'Recovery', 'Waive'].indexOf(p.type) === -1) throw new Error('Select an entry type.');
+  if (!isDate_(p.date)) throw new Error('Select a date.');
+  const amt = r2_(num_(p.amount));
+  if (amt <= 0) throw new Error('Amount must be more than 0.');
+  if (p.type !== 'Fine' && amt > staffBalance_(u.User_ID).balance + EPS) throw new Error('Amount is more than the cashier\'s balance.');
+  const bid = str_(u.Branch_ID) || (ctx.branchId !== 'ALL' ? ctx.branchId : read_('Branches')[0].Branch_ID);
+  append_('Staff_Ledger', [{ Entry_ID: genId_('SL'), User_ID: u.User_ID, Branch_ID: bid, Entry_Date: p.date, Type: p.type, Amount: amt,
+    Method: p.type === 'Recovery' ? (str_(p.method) || 'Cash') : '', Ref_ID: '', Note: str_(p.note), Created_By: str_(ctx.user.Username), Created_At: now_() }]);
+  return getStaffLedger_({ userId: u.User_ID }, ctx);
 }
 
 /* ============================ ADMIN: SETTINGS ============================== */

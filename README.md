@@ -11,6 +11,9 @@ raw-material inventory, recipes (BOM), vendors, vendor ledger, payments, expense
 |---|---|
 | **POS / New Order** | Item and deal tiles by category, search, Dine-In / Takeaway / Delivery, table, customer, kitchen note. "Send to Cashier" or "Pay Now". Tiles show how many portions the current stock can make (OUT / "3 left"). |
 | **Cashier** | Pending orders of the branch, discount (Rs or %), tax, payment method (Cash / Card / Online / Credit), received amount and change, receipt print (80 / 58 mm, Android print bridge supported). |
+| **Cash Drawer** | Cashier opens the shift by counting notes (5000, 1000, 500 … + coins), records Pay In / Pay Out (expense, vendor, other) and closes by counting again. **Blind closing**: the cashier never sees sales or the expected amount. |
+| **Cash Sessions** | Managers see every shift: opening, cash sales, pay in/out, expected, counted, short/excess, fine and the note breakdown; can close a forgotten drawer. |
+| **Cashier Accounts / My Account** | Short is fined 100%, excess 50% (both % in Settings; excess cash is still handed over). Fines go to the cashier's account; admin records recoveries or waivers. Each cashier sees their own account. |
 | **Orders History** | Date / status filter, view, reprint, **Void** a paid order (stock comes back). |
 | **Stock / Raw Material** | Per-branch stock, average cost, value, low-stock alert by reorder level. Wastage, physical stock count, opening stock, **branch-to-branch transfer**. |
 | **Purchases (Stock In)** | Purchase bills with many lines. Buy in KG / L / DZN, stock is kept in GRM / ML / PCS. Weighted average cost. Optional "paid now" amount goes into the vendor ledger. Edit / delete reverse the stock safely. |
@@ -42,7 +45,7 @@ Each branch keeps its own average. Sales, wastage and transfers leave at the cur
 |---|---|
 | Admin | Everything, all branches |
 | Manager | POS, cashier, orders, stock, purchases, accounts, reports (own branch, or all if no branch set) |
-| Cashier | POS, cashier, orders (own branch) |
+| Cashier | Cash drawer, POS, cashier, orders, own account (own branch; no sales totals) |
 | Order Taker | POS only (own branch) |
 
 Passwords are stored as SHA-256 hashes. Each login gets a session token (6 hours, renewed on use) and every server call checks the token and the role.

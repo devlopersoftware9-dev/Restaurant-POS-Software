@@ -308,7 +308,7 @@ async function doLogout() {
 function enterApp(boot) {
   setBoot(boot, true);
   $('login').style.display = 'none'; $('app').style.display = 'block';
-  const start = can('reports') ? 'dashboard' : (B.me.role === 'Cashier' && B.pending.length ? 'cashier' : 'pos');
+  const start = can('reports') ? 'dashboard' : B.me.role === 'Cashier' ? (B.session ? 'cashier' : 'drawer') : 'pos';
   go(start);
 }
 async function refresh() { const r = await run('boot'); if (r) renderPage(); }
@@ -338,6 +338,7 @@ const NAV = [
   { id: 'dashboard', icon: 'speedometer2', label: 'Dashboard', perm: 'reports' },
   { id: 'pos', icon: 'cart3', label: 'POS / New Order', perm: 'pos' },
   { id: 'cashier', icon: 'cash-coin', label: 'Cashier', perm: 'cashier', badge: () => B.pending.length },
+  { id: 'drawer', icon: 'safe', label: 'Cash Drawer', perm: 'cashier' },
   { id: 'orders', icon: 'receipt', label: 'Orders History', perm: 'orders' },
   { g: 'Inventory' },
   { id: 'stock', icon: 'box-seam', label: 'Stock / Raw Material', perm: 'inventory' },
@@ -348,6 +349,8 @@ const NAV = [
   { id: 'vendors', icon: 'people', label: 'Vendors & Ledger', perm: 'accounts' },
   { id: 'payments', icon: 'wallet2', label: 'Vendor Payments', perm: 'accounts' },
   { id: 'expenses', icon: 'piggy-bank', label: 'Expenses', perm: 'accounts' },
+  { id: 'sessions', icon: 'cash-stack', label: 'Cash Sessions', perm: 'reports' },
+  { id: 'staff', icon: 'person-lines-fill', label: 'Cashier Accounts', perm: 'reports' },
   { g: 'Reports' },
   { id: 'reports', icon: 'bar-chart-line', label: 'Sales Report', perm: 'reports' },
   { id: 'pnl', icon: 'graph-up-arrow', label: 'Profit & Loss', perm: 'reports' },
@@ -356,6 +359,7 @@ const NAV = [
   { g: 'Admin' },
   { id: 'settings', icon: 'gear', label: 'Settings', perm: 'admin' },
   { g: 'Help' },
+  { id: 'myaccount', icon: 'person-vcard', label: 'My Account', perm: 'any' },
   { id: 'help', icon: 'question-circle', label: 'Help & User Guide', perm: 'any' }
 ];
 function renderNav() {
@@ -717,7 +721,7 @@ PAGES.orders = async function () {
     ${r.map(o => `<tr><td class="fw-bold">${esc(o.no)}</td><td class="small">${esc(o.date)}</td>${B.branchId === 'ALL' ? `<td>${esc(o.branch)}</td>` : ''}<td>${esc(o.type)}${o.table ? ' · T' + esc(o.table) : ''}</td><td>${esc(o.customer)}</td>
       <td>${statusPill(o.status)}</td><td>${esc(o.method)}</td><td class="num fw-bold">${fmt2(o.total)}</td>
       <td class="text-end"><button class="btn btn-sm btn-light" onclick="viewOrder('${o.id}')"><i class="bi bi-eye"></i></button></td></tr>`).join('')}
-    <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 7 : 6}">Paid: ${paid.length} orders</td><td class="num">${fmt2(paid.reduce((s, o) => s + o.total, 0))}</td><td></td></tr></tfoot></table>`
+    ${can('reports') ? `<tfoot><tr><td colspan="${B.branchId === 'ALL' ? 7 : 6}">Paid: ${paid.length} orders</td><td class="num">${fmt2(paid.reduce((s, o) => s + o.total, 0))}</td><td></td></tr></tfoot>` : ''}</table>`
     : '<div class="empty">No orders in this period.</div>';
 };
 const statusPill = s => `<span class="pill ${({ Paid: 'p-ok', Pending: 'p-warn', Cancelled: 'p-mut', Void: 'p-bad' })[s] || 'p-mut'}">${esc(s)}</span>`;
@@ -1274,6 +1278,7 @@ PAGES.pnl = async function () {
       ${head('Operating expenses')}${r.expenseCats.length ? r.expenseCats.map(e => row(esc(e.name), neg(e.amount))).join('') : row('<span class="text-mut">No expenses</span>', fmt2(0))}
       ${row('Wastage and stock count loss', neg(r.wastage))}
       ${row('<b>Total expenses</b>', '<b>' + neg(r.expenses + r.wastage) + '</b>')}
+      ${head('Cash drawer')}${row('Cash over / (short) at closing', fmt2(r.cashOverShort))}${row('Cashier fines charged (net of waivers)', fmt2(r.cashierFines))}
       <tfoot><tr><td>Net profit <span class="small">(${nm}% of net revenue)</span></td><td class="num ${r.netProfit < 0 ? 'text-danger' : 'text-success'}">${money(r.netProfit)}</td></tr></tfoot>
     </table></div>
     <div class="bd hint">Paid orders only. Recipe cost is taken from each order at the time of payment, using the weighted average purchase rate of the branch. Purchases of stock are not expenses: they become inventory and turn into cost only when sold or wasted.</div></div>`;
@@ -1342,6 +1347,8 @@ function setGeneral() {
     ${f('Default_Reorder_Level', 'Default reorder level', 'col-md-3', 'number')}
     ${f('Order_Types', 'Order types (comma separated)', 'col-md-6')}${f('Pay_Methods', 'Payment methods (comma separated)', 'col-md-6')}
     ${f('Expense_Categories', 'Expense categories (comma separated)', 'col-12')}
+    ${f('Denominations', 'Cash notes counted in drawer (comma separated)', 'col-md-4')}${f('Short_Fine_Percent', 'Fine on cash SHORT (%)', 'col-md-2', 'number')}${f('Excess_Fine_Percent', 'Fine on cash EXCESS (%)', 'col-md-2', 'number')}
+    ${field('s_Require_Cash_Session', 'Cashier must open drawer to take payments', sel('s_Require_Cash_Session', opt('Yes', 'Yes', s.Require_Cash_Session) + opt('No', 'No', s.Require_Cash_Session)), 'col-md-4')}
     ${f('Opening_Cash', 'Opening cash in hand (on start date, for Balance Sheet)', 'col-md-4', 'number')}${f('Opening_Bank', 'Opening bank balance (on start date)', 'col-md-4', 'number')}
     <div class="col-md-3"><label class="form-label">Receipt paper (this device)</label><select class="form-select" onchange="localStorage.setItem('rpos_paper',this.value)">${opt('80', '80 mm', localStorage.getItem('rpos_paper') || '80')}${opt('58', '58 mm', localStorage.getItem('rpos_paper') || '80')}</select></div>
     <div class="col-12"><button class="btn btn-brand" onclick="saveSettings()"><i class="bi bi-check2"></i> Save Settings</button></div></div></div></div>`;
@@ -1428,6 +1435,189 @@ function openPassword() {
   });
 }
 
+/* ================================================================ CASH DRAWER (cashier) */
+function notesHtml(px, denoms, prev) {
+  prev = prev || {};
+  return `<table class="tbl notes"><tr><th>Note</th><th style="width:120px">Count</th><th class="num">Amount</th></tr>
+    ${denoms.map(d => `<tr><td class="fw-bold">${cur()} ${fmt(d)}</td><td><input type="number" min="0" step="1" inputmode="numeric" class="form-control form-control-sm ${px}n" data-d="${d}" value="${prev[d] || ''}"></td><td class="num ${px}a" data-d="${d}">0</td></tr>`).join('')}
+    <tr><td class="fw-bold">Coins (total)</td><td><input type="number" min="0" step="any" inputmode="decimal" class="form-control form-control-sm" id="${px}coins" value="${prev.coins || ''}"></td><td class="num" id="${px}ca">0</td></tr>
+    <tfoot><tr><td colspan="2">Total cash</td><td class="num fs-5" id="${px}tot">0</td></tr></tfoot></table>`;
+}
+function notesBind(px) {
+  const upd = () => {
+    let t = 0;
+    document.querySelectorAll('.' + px + 'n').forEach(i => { const a = N(i.dataset.d) * Math.floor(N(i.value)); t += a; document.querySelector(`.${px}a[data-d="${i.dataset.d}"]`).textContent = fmt(a); });
+    const c = N($(px + 'coins').value); $(px + 'ca').textContent = fmt2(c); t += c;
+    $(px + 'tot').textContent = money(t);
+  };
+  document.querySelectorAll('.' + px + 'n, #' + px + 'coins').forEach(i => i.addEventListener('input', upd));
+  upd();
+}
+function notesRead(px) {
+  const notes = {}; let total = 0;
+  document.querySelectorAll('.' + px + 'n').forEach(i => { const n = Math.floor(N(i.value)); if (n) { notes[i.dataset.d] = n; total += n * N(i.dataset.d); } });
+  const coins = N($(px + 'coins').value);
+  return { notes, coins, total: total + coins };
+}
+let DR = null;
+PAGES.drawer = async function () {
+  if (needBranch()) return;
+  $('content').innerHTML = '<div class="cardx"><div class="empty">Loading…</div></div>';
+  DR = await run('getDrawer');
+  if (!DR || PAGE !== 'drawer') return;
+  const x = DR.session;
+  if (!x) {
+    $('content').innerHTML = `<div class="cardx" style="max-width:560px"><div class="hd"><h6><i class="bi bi-safe text-brand"></i> Open Cash Drawer</h6></div><div class="bd">
+      <p class="hint">Count the cash in your drawer before you start and enter the number of notes of each kind.</p>${notesHtml('o', DR.denominations)}
+      <button class="btn btn-brand btn-lg w-100 mt-3" onclick="openDrawer()"><i class="bi bi-unlock"></i> Open Drawer</button></div></div>`;
+    notesBind('o');
+    return;
+  }
+  $('content').innerHTML = `<div class="row g-3">
+    <div class="col-lg-5"><div class="cardx"><div class="hd"><h6><i class="bi bi-safe text-brand"></i> Drawer is open</h6><span class="pill p-ok ms-auto">Open</span></div><div class="bd">
+      <div class="d-flex justify-content-between mb-1"><span class="text-mut">Branch</span><b>${esc(x.branch)}</b></div>
+      <div class="d-flex justify-content-between mb-1"><span class="text-mut">Opened at</span><b>${esc(x.openedAt)}</b></div>
+      <div class="d-flex justify-content-between mb-3"><span class="text-mut">Opening cash</span><b>${money(x.opening)}</b></div>
+      <div class="d-grid gap-2">
+        <div class="d-flex gap-2"><button class="btn btn-outline-success flex-fill" onclick="cashMoveModal('In')"><i class="bi bi-box-arrow-in-down"></i> Pay In</button>
+        <button class="btn btn-outline-danger flex-fill" onclick="cashMoveModal('Out')"><i class="bi bi-box-arrow-up"></i> Pay Out</button></div>
+        <button class="btn btn-dark btn-lg" onclick="closeDrawerModal()"><i class="bi bi-lock"></i> Close Drawer</button></div>
+      <p class="hint mt-3 mb-0">At closing, count all cash and enter the notes. Any shortage or excess against the system is charged to your account as per company policy.</p></div></div></div>
+    <div class="col-lg-7"><div class="cardx"><div class="hd"><h6>Pay in / pay out this shift</h6></div><div class="tw">${x.moves.length ? `<table class="tbl"><tr><th>Time</th><th>Type</th><th>Purpose</th><th>Note</th><th class="num">Amount</th></tr>
+      ${x.moves.map(m => `<tr><td class="small">${esc(m.date.substring(11, 16))}</td><td><span class="pill ${m.type === 'In' ? 'p-ok' : 'p-bad'}">${m.type === 'In' ? 'Pay In' : 'Pay Out'}</span></td><td>${esc(m.purpose)}</td><td class="small">${esc(m.note)}</td><td class="num">${fmt2(m.amount)}</td></tr>`).join('')}</table>` : '<div class="empty">No pay in / pay out yet.</div>'}</div></div></div></div>`;
+};
+async function openDrawer() {
+  const c = notesRead('o');
+  if (!await confirmBox('Open drawer with ' + money(c.total) + '?')) return;
+  if (await run('openDrawer', { notes: c.notes, coins: c.coins }, 'Drawer opened. You can take payments now.')) PAGES.drawer();
+}
+function cashMoveModal(type) {
+  const purposes = type === 'In' ? [['Float', 'Change / float from manager'], ['Other', 'Other']] : [['Expense', 'Expense (e.g. ice, delivery, repair)'], ['Vendor', 'Payment to a vendor'], ['Other', 'Other (handed to manager etc.)']];
+  modal({
+    title: type === 'In' ? 'Pay In (cash added to drawer)' : 'Pay Out (cash taken from drawer)', saveText: 'Save',
+    body: `<div class="row g-3">${field('cmP', 'Purpose', sel('cmP', purposes.map(x => opt(x[0], x[1])).join(''), 'onchange="cmPurpose()"'))}
+      <div class="col-12" id="cmCatW">${field('cmC', 'Expense category', sel('cmC', '<option value="">-- Category --</option>' + csv(B.settings.Expense_Categories).map(c => opt(c, c)).join('')))}</div>
+      <div class="col-12" id="cmVenW">${field('cmV', 'Vendor', sel('cmV', '<option value="">-- Vendor --</option>' + DR.vendors.map(v => opt(v.id, v.name)).join('')))}</div>
+      ${field('cmA', 'Amount', inp('cmA', '', 'number', 'min="0" inputmode="decimal"'), 'col-6')}${field('cmN', 'Note / reason', inp('cmN', ''), 'col-6')}</div>`,
+    after: () => cmPurpose(),
+    onSave: async () => {
+      const r = await run('cashMove', { type, purpose: val('cmP'), category: val('cmC'), vendorId: val('cmV'), amount: val('cmA'), note: val('cmN') }, 'Saved.');
+      if (r) PAGES.drawer();
+      return !!r;
+    }
+  });
+}
+function cmPurpose() { $('cmCatW').style.display = val('cmP') === 'Expense' ? '' : 'none'; $('cmVenW').style.display = val('cmP') === 'Vendor' ? '' : 'none'; }
+function closeDrawerModal(sessionId, title) {
+  const denoms = DR ? DR.denominations : csv(B.settings.Denominations).map(Number);
+  modal({
+    title: title || 'Close Drawer: count your cash', saveText: 'Close Drawer',
+    body: `<p class="hint">Count every note in the drawer and enter the numbers. The expected amount is not shown.</p>${notesHtml('c', denoms)}
+      <div class="mt-2">${field('cNote', 'Note (optional)', inp('cNote', ''))}</div>`,
+    after: () => notesBind('c'),
+    onSave: async () => {
+      const c = notesRead('c');
+      if (!await confirmBox('Close drawer with counted cash ' + money(c.total) + '? This cannot be changed later.')) return false;
+      const r = await run('closeDrawer', { sessionId: sessionId || '', notes: c.notes, coins: c.coins, note: val('cNote') });
+      if (!r) return false;
+      if (r.difference !== undefined) toast(`Drawer closed. Expected ${money(r.expected)}, counted ${money(r.counted)}, difference ${fmt2(r.difference)}, fine ${fmt2(r.fine)}.`, r.difference ? 'warning' : 'success');
+      else toast('Drawer closed. Hand over ' + money(r.counted) + ' to your manager.');
+      renderPage();
+      return true;
+    }
+  });
+}
+
+/* ================================================================ MY ACCOUNT */
+PAGES.myaccount = async function () {
+  $('content').innerHTML = '<div class="cardx"><div class="empty">Loading…</div></div>';
+  const r = await run('getStaffLedger', {});
+  if (!r || PAGE !== 'myaccount') return;
+  $('content').innerHTML = staffLedgerHtml(r);
+};
+function staffLedgerHtml(r) {
+  return `<div class="row g-3 mb-3">
+      <div class="col-6 col-xl-3">${kpi('Balance due', money(r.balance), 'exclamation-circle', r.balance > 0 ? 'ic-r' : 'ic-g')}</div>
+      <div class="col-6 col-xl-3">${kpi('Total fines', money(r.fines), 'receipt-cutoff', 'ic-o')}</div>
+      <div class="col-6 col-xl-3">${kpi('Recovered', money(r.recovered), 'cash', 'ic-b')}</div>
+      <div class="col-6 col-xl-3">${kpi('Waived', money(r.waived), 'hand-thumbs-up', 'ic-s')}</div></div>
+    <div class="cardx"><div class="hd"><h6>Account: ${esc(r.name || r.username)}</h6><span class="hint">Fines for cash short / excess and how they were settled</span></div>
+    <div class="tw">${r.rows.length ? `<table class="tbl"><tr><th>Date</th><th>Type</th><th>Note</th><th>By</th><th class="num">Amount</th><th class="num">Balance</th></tr>
+    ${r.rows.map(x => `<tr><td>${esc(x.date)}</td><td><span class="pill ${x.type === 'Fine' ? 'p-bad' : x.type === 'Recovery' ? 'p-info' : 'p-ok'}">${esc(x.type)}</span></td><td class="small">${esc(x.note)}${x.method ? ' (' + esc(x.method) + ')' : ''}</td><td class="small">${esc(x.by)}</td>
+      <td class="num">${fmt2(x.amount)}</td><td class="num fw-bold">${fmt2(x.balance)}</td></tr>`).join('')}</table>` : '<div class="empty">No entries. Keep it that way!</div>'}</div></div>`;
+}
+
+/* ================================================================ CASH SESSIONS (manager) */
+let CSF = { from: '', to: '', list: [] };
+PAGES.sessions = async function () {
+  CSF.from = CSF.from || today(); CSF.to = CSF.to || today();
+  $('content').innerHTML = `<div class="cardx"><div class="hd toolbar">
+    <div><label class="form-label">From</label><input type="date" id="csF" class="form-control form-control-sm" value="${CSF.from}"></div>
+    <div><label class="form-label">To</label><input type="date" id="csT" class="form-control form-control-sm" value="${CSF.to}"></div>
+    <button class="btn btn-sm btn-dark" onclick="CSF.from=val('csF');CSF.to=val('csT');PAGES.sessions()"><i class="bi bi-funnel"></i> Show</button>
+    <span class="hint">Open drawers are always listed. Expected = opening + cash sales + pay in − pay out.</span>
+  </div><div class="tw" id="csList"><div class="empty">Loading…</div></div></div>`;
+  const r = await run('getSessions', { from: CSF.from, to: CSF.to });
+  if (!r || PAGE !== 'sessions') return;
+  CSF.list = r;
+  const dif = d => d === null ? '<span class="text-mut">-</span>' : `<span class="fw-bold ${d < 0 ? 'text-danger' : d > 0 ? 'text-warning' : 'text-success'}">${d > 0 ? '+' : ''}${fmt2(d)}</span>`;
+  $('csList').innerHTML = r.length ? `<table class="tbl"><tr><th>Cashier</th>${B.branchId === 'ALL' ? '<th>Branch</th>' : ''}<th>Opened</th><th>Closed</th><th class="num">Opening</th><th class="num">Cash sales</th><th class="num">In</th><th class="num">Out</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Short / Excess</th><th class="num">Fine</th><th></th></tr>
+    ${r.map(x => `<tr><td class="fw-bold">${esc(x.cashier)}</td>${B.branchId === 'ALL' ? `<td>${esc(x.branch)}</td>` : ''}<td class="small">${esc(x.openedAt)}</td><td class="small">${x.status === 'Open' ? '<span class="pill p-ok">Open</span>' : esc(x.closedAt)}</td>
+      <td class="num">${fmt2(x.opening)}</td><td class="num">${fmt2(x.sales)}</td><td class="num">${fmt2(x.cashIn)}</td><td class="num">${fmt2(x.cashOut)}</td><td class="num">${fmt2(x.expected)}</td>
+      <td class="num">${x.counted === null ? '-' : fmt2(x.counted)}</td><td class="num">${dif(x.difference)}</td><td class="num ${x.fine ? 'text-danger fw-bold' : ''}">${x.fine ? fmt2(x.fine) : '-'}</td>
+      <td class="text-end text-nowrap"><button class="btn btn-sm btn-light" onclick="viewSession('${x.id}')"><i class="bi bi-eye"></i></button>
+      ${x.status === 'Open' ? `<button class="btn btn-sm btn-outline-dark" onclick="closeDrawerModal('${x.id}','Close drawer of ${esc(x.cashier)}')">Close</button>` : ''}</td></tr>`).join('')}
+    <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 10 : 9}">${r.length} sessions</td><td class="num">${fmt2(r.reduce((s, x) => s + (x.difference || 0), 0))}</td><td class="num">${fmt2(r.reduce((s, x) => s + x.fine, 0))}</td><td></td></tr></tfoot></table>`
+    : '<div class="empty">No cash sessions in this period.</div>';
+};
+function viewSession(id) {
+  const x = CSF.list.find(y => y.id === id);
+  const nt = (o) => { const k = Object.keys(o).filter(k => k !== 'coins').sort((a, b) => b - a); return k.map(d => `${cur()} ${fmt(d)} × ${o[d]} = ${fmt(d * o[d])}`).concat(o.coins ? ['Coins = ' + fmt2(o.coins)] : []).join('<br>') || '-'; };
+  modal({
+    title: 'Cash session · ' + esc(x.cashier), size: 'lg',
+    body: `<div class="row g-3"><div class="col-md-6"><h6 class="fw-bold">Opening notes</h6><div class="small">${nt(x.openingNotes)}</div><div class="fw-bold mt-1">${money(x.opening)}</div></div>
+      <div class="col-md-6"><h6 class="fw-bold">Closing notes</h6><div class="small">${x.status === 'Open' ? 'Still open' : nt(x.closingNotes)}</div>${x.counted !== null ? `<div class="fw-bold mt-1">${money(x.counted)}</div>` : ''}</div></div>
+      <h6 class="fw-bold mt-3">Pay in / out</h6>${x.moves.length ? `<table class="tbl">${x.moves.map(m => `<tr><td class="small">${esc(m.date)}</td><td>${m.type === 'In' ? 'Pay In' : 'Pay Out'}</td><td>${esc(m.purpose)}</td><td class="small">${esc(m.note)}</td><td class="num">${fmt2(m.amount)}</td></tr>`).join('')}</table>` : '<div class="text-mut small">None</div>'}
+      <table class="tbl mt-3"><tr><td>Opening</td><td class="num">${fmt2(x.opening)}</td></tr><tr><td>+ Cash sales</td><td class="num">${fmt2(x.sales)}</td></tr><tr><td>+ Pay in</td><td class="num">${fmt2(x.cashIn)}</td></tr><tr><td>− Pay out</td><td class="num">${fmt2(x.cashOut)}</td></tr>
+      <tr><td class="fw-bold">Expected</td><td class="num fw-bold">${fmt2(x.expected)}</td></tr>${x.counted !== null ? `<tr><td>Counted</td><td class="num">${fmt2(x.counted)}</td></tr><tr><td class="fw-bold">Short / excess</td><td class="num fw-bold">${fmt2(x.difference)}</td></tr><tr><td>Fine charged</td><td class="num">${fmt2(x.fine)}</td></tr>` : ''}</table>
+      ${x.note ? `<div class="small text-mut mt-2">Note: ${esc(x.note)}</div>` : ''}${x.closedBy ? `<div class="small text-mut">Closed by ${esc(x.closedBy)}</div>` : ''}`
+  });
+}
+
+/* ================================================================ CASHIER ACCOUNTS (manager) */
+PAGES.staff = async function () {
+  $('content').innerHTML = '<div class="cardx"><div class="empty">Loading…</div></div>';
+  const r = await run('getStaffAccounts');
+  if (!r || PAGE !== 'staff') return;
+  $('content').innerHTML = `<div class="row g-3 mb-3"><div class="col-6 col-xl-3">${kpi('Total due from cashiers', money(r.reduce((s, x) => s + x.balance, 0)), 'person-exclamation', 'ic-r')}</div></div>
+    <div class="cardx"><div class="hd"><h6>Cashier Accounts</h6><span class="hint">Short: ${esc(B.settings.Short_Fine_Percent)}% fine · Excess: ${esc(B.settings.Excess_Fine_Percent)}% fine (change in Settings)</span></div>
+    <div class="tw">${r.length ? `<table class="tbl"><tr><th>Cashier</th><th>Branch</th><th class="num">Shifts</th><th class="num">Total short</th><th class="num">Total excess</th><th class="num">Fines</th><th class="num">Recovered</th><th class="num">Waived</th><th class="num">Balance due</th><th></th></tr>
+    ${r.map(x => `<tr><td class="fw-bold">${esc(x.name || x.username)} <span class="text-mut small">${esc(x.username)}</span></td><td>${esc(x.branch)}</td><td class="num">${x.shifts}</td><td class="num text-danger">${fmt2(x.short)}</td><td class="num">${fmt2(x.excess)}</td>
+      <td class="num">${fmt2(x.fines)}</td><td class="num">${fmt2(x.recovered)}</td><td class="num">${fmt2(x.waived)}</td><td class="num fw-bold ${x.balance > 0 ? 'text-danger' : ''}">${fmt2(x.balance)}</td>
+      <td class="text-end"><button class="btn btn-sm btn-outline-dark" onclick="staffLedger('${x.userId}')"><i class="bi bi-journal-text"></i> Account</button></td></tr>`).join('')}</table>` : '<div class="empty">No cashiers yet.</div>'}</div></div>
+    <div id="staffBox" class="mt-3"></div>`;
+};
+async function staffLedger(uid) {
+  const r = await run('getStaffLedger', { userId: uid });
+  if (!r) return;
+  $('staffBox').innerHTML = (can('admin') ? `<div class="d-flex gap-2 mb-2 justify-content-end"><button class="btn btn-sm btn-outline-primary" onclick="staffEntryModal('${uid}','Recovery')">Record recovery</button>
+    <button class="btn btn-sm btn-outline-success" onclick="staffEntryModal('${uid}','Waive')">Waive</button><button class="btn btn-sm btn-outline-danger" onclick="staffEntryModal('${uid}','Fine')">Add fine</button></div>` : '') + staffLedgerHtml(r);
+  $('staffBox').scrollIntoView({ behavior: 'smooth' });
+}
+function staffEntryModal(uid, type) {
+  const T = { Recovery: 'Record recovery (money received from cashier or cut from salary)', Waive: 'Waive part of the balance', Fine: 'Add a manual fine' }[type];
+  modal({
+    title: T,
+    body: `<div class="row g-3">${field('seD', 'Date', inp('seD', today(), 'date'), 'col-6')}${field('seA', 'Amount', inp('seA', '', 'number', 'min="0"'), 'col-6')}
+      ${type === 'Recovery' ? field('seM', 'Received in', sel('seM', opt('Cash', 'Cash') + opt('Bank', 'Bank')), 'col-6') : ''}${field('seN', 'Note', inp('seN', ''), type === 'Recovery' ? 'col-6' : 'col-12')}</div>`,
+    onSave: async () => {
+      const r = await run('saveStaffEntry', { userId: uid, type, date: val('seD'), amount: val('seA'), method: val('seM'), note: val('seN') }, 'Saved.');
+      if (r) { await PAGES.staff(); staffLedger(uid); }
+      return !!r;
+    }
+  });
+}
+
 /* ================================================================ HELP & USER GUIDE */
 const HELP = [
   ['start', 'Getting started', `
@@ -1455,7 +1645,7 @@ const HELP = [
     <table class="tbl mb-2"><tr><th>Role</th><th>Can use</th></tr>
       <tr><td><b>Admin</b></td><td>Everything in all branches, including Menu &amp; Recipes, Settings, users and the Balance Sheet entries.</td></tr>
       <tr><td><b>Manager</b></td><td>POS, Cashier, Orders, Stock, Purchases, Vendors, Payments, Expenses and Reports. With a branch set, only that branch.</td></tr>
-      <tr><td><b>Cashier</b></td><td>POS, Cashier (take payments, cancel pending orders) and Orders History of their branch.</td></tr>
+      <tr><td><b>Cashier</b></td><td>Cash Drawer (open / close with note count), POS, Cashier (take payments, cancel pending orders), Orders History and My Account. No sales totals are shown.</td></tr>
       <tr><td><b>Order Taker</b></td><td>POS only: takes orders and sends them to the cashier.</td></tr></table>
     <ul><li>Forgot a password? The admin opens the user, types a new password and saves.</li>
       <li>Someone leaves: set the user to <b>Inactive</b>. Their old orders keep their name.</li>
@@ -1488,6 +1678,16 @@ const HELP = [
       <li><b>Deals</b> are made of menu items; selling a deal deducts the recipe of every item inside it.</li>
       <li>Items or deals with sales history are made Inactive instead of deleted, so old reports stay correct.</li>
     </ul>`],
+  ['cash', 'Cash drawer, closing and cashier fines', `
+    <ol>
+      <li>At the start of the shift the cashier opens <b>Cash Drawer</b> and enters how many notes of each kind are in the drawer (5000, 1000, 500 … and coins). A cashier cannot take payments until the drawer is open.</li>
+      <li>During the shift the cashier only takes payments (POS / Cashier). Cash put into the drawer is a <b>Pay In</b>; cash taken out for an expense, a vendor or the manager is a <b>Pay Out</b> with a reason. Expense and vendor pay outs are also posted to Expenses / the vendor ledger.</li>
+      <li>At the end of the shift the cashier presses <b>Close Drawer</b> and counts the notes again. The cashier never sees sales totals or the expected amount (blind closing).</li>
+      <li>The system works out: <b>Expected cash = opening + cash sales + pay in − pay out</b>. Difference = counted − expected.</li>
+      <li><b>Short</b>: the shortage is fined to the cashier (default 100%). <b>Excess</b>: half of the excess is fined (default 50%), and all the cash is still handed over. Both % can be changed in Settings → General.</li>
+      <li>Fines go to the cashier's account (<b>Cashier Accounts</b>, and <b>My Account</b> for the cashier). The admin records a <b>Recovery</b> (cash received or salary cut) or <b>Waives</b> an amount.</li>
+      <li>Managers see every shift in <b>Cash Sessions</b> with the note breakdown, and can close a drawer the cashier forgot to close.</li>
+    </ol>`],
   ['accounts', 'Vendors, ledger, payments and expenses', `
     <ul>
       <li><b>Purchase bill</b>: vendor, bill number, date and lines (material, quantity, unit, amount). Stock goes into the selected branch. "Paid now" records a payment with the bill; the rest stays payable.</li>

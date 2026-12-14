@@ -44,9 +44,10 @@ const seed = `<script>(function () {
   const lines = b.materials.map(m => m.unit === 'GRM' ? { materialId: m.id, qty: 20, unit: 'KG', amount: 20 * 600 }
     : m.unit === 'ML' ? { materialId: m.id, qty: 20, unit: 'L', amount: 20 * 450 } : { materialId: m.id, qty: 200, unit: 'PCS', amount: 200 * 25 });
   A.api(t, 'saveBill', { vendorId: v, billNo: 'DEMO-1', date: today, lines: lines, paidNow: 100000, payMethod: 'Cash' });
+  A.api(t, 'saveUser', { username: 'cashier', name: 'Demo Cashier', password: '1234', role: 'Cashier', userBranch: b.branchId });
   A.logout(t);
 })();</script>`;
-const note = '<div class="alert alert-warning small py-2 mt-3 mb-0">Demo: login <b>admin / admin123</b>. Is demo ka data sirf is browser mein save hota hai.</div>';
+const note = '<div class="alert alert-warning small py-2 mt-3 mb-0">Demo: login <b>admin / admin123</b> or cashier <b>cashier / 1234</b>. Is demo ka data sirf is browser mein save hota hai.</div>';
 html = html.replace('<base target="_top">', '<base target="_top">\n' + shim + (demo ? seed : ''));
 if (demo) html = html.replace('<button id="lb" class="btn btn-brand btn-lg w-100" onclick="doLogin()">Login</button>', '<button id="lb" class="btn btn-brand btn-lg w-100" onclick="doLogin()">Login</button>' + note)
   .replace('<title>Restaurant POS</title>', '<title>Restaurant POS demo</title>\n<meta name="claude:search" content="Restaurant point of sale and inventory demo. Take orders on a touch-friendly POS, collect payment as cashier, buy raw material stock, edit recipes that deduct stock, and see vendor ledgers and profit reports. Dark sidebar with orange accents, works on phone and desktop.">');

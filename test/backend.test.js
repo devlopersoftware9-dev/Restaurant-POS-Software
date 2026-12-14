@@ -160,3 +160,46 @@ ok(bs.liabilities[0].amount === api(T, 'boot', {}).vendors.find(v => v.id === V)
 const bsOld = api(T, 'getBalanceSheet', { asOf: '2026-11-30' });
 ok(bsOld.totalAssets === 70000 + 0 && Math.abs(bsOld.totalAssets - bsOld.totalLiabilities - bsOld.totalEquity) < 0.02, 'balance sheet before start ' + JSON.stringify([bsOld.totalAssets, bsOld.totalLiabilities, bsOld.totalEquity]));
 console.log('BS OK - ' + pass + ' checks');
+
+// --- cash management
+api(T, 'saveUser', { username: 'cash2', name: 'Bilal', password: '1234', role: 'Cashier', userBranch: BR });
+const K = ctx.__login('cash2', '1234').token;
+expectErr(() => api(K, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true }), /Open your cash drawer/);
+B = api(K, 'openDrawer', { notes: { 5000: 1, 1000: 2, 100: 5 }, coins: 30 }).boot;
+ok(B.session && B.session.opening === 7530, 'drawer opened with 7530');
+expectErr(() => api(K, 'openDrawer', { notes: {} }), /already open/);
+const s1 = api(K, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true, payMethod: 'Cash', paidAmount: 1000 });  // 600 cash
+api(K, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true, payMethod: 'Card' });                              // card: not in drawer
+api(K, 'cashMove', { type: 'Out', purpose: 'Expense', category: 'Misc', amount: 200, note: 'ice' });
+api(K, 'cashMove', { type: 'In', purpose: 'Float', amount: 1000, note: 'change from manager' });
+const dr = api(K, 'getDrawer', {});
+ok(dr.session.moves.length === 2 && dr.session.expected === undefined && dr.session.sales === undefined, 'drawer hides sales/expected');
+expectErr(() => api(K, 'getSessions', {}), /permission/);
+// expected = 7530 + 600 - 200 + 1000 = 8930 ; count 8830 -> short 100, fine 100
+const cl = api(K, 'closeDrawer', { notes: { 5000: 1, 1000: 3, 500: 1, 100: 3 }, coins: 30 });
+ok(cl.closed && cl.counted === 8830 && cl.difference === undefined && cl.fine === undefined, 'blind close for cashier');
+let ss = api(T, 'getSessions', {});
+ok(ss[0].expected === 8930 && ss[0].difference === -100 && ss[0].fine === 100, 'session short 100 fined 100 ' + JSON.stringify([ss[0].expected, ss[0].difference, ss[0].fine]));
+// second shift: excess 200 -> fine 100
+api(K, 'openDrawer', { notes: { 1000: 5 } });
+api(K, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true, payMethod: 'Cash' });   // 600 -> expected 5600
+api(K, 'closeDrawer', { notes: { 1000: 5, 500: 1, 100: 3 } });                                          // 5800
+ss = api(T, 'getSessions', {});
+ok(ss[0].difference === 200 && ss[0].fine === 100, 'excess 200 fined 50% = 100');
+const acc = api(T, 'getStaffAccounts', {}).find(a => a.username === 'cash2');
+ok(acc.fines === 200 && acc.balance === 200 && acc.shifts === 2 && acc.short === 100 && acc.excess === 200, 'cashier account ' + JSON.stringify(acc));
+const my = api(K, 'getStaffLedger', {});
+ok(my.balance === 200 && my.rows.length === 2, 'cashier sees own account');
+api(T, 'saveStaffEntry', { userId: acc.userId, type: 'Recovery', date: td, amount: 150, method: 'Cash', note: 'salary cut' });
+expectErr(() => api(T, 'saveStaffEntry', { userId: acc.userId, type: 'Waive', date: td, amount: 100 }), /more than/);
+api(T, 'saveStaffEntry', { userId: acc.userId, type: 'Waive', date: td, amount: 50 });
+ok(api(T, 'getStaffLedger', { userId: acc.userId }).balance === 0, 'recovery + waive clears balance');
+const bs2 = api(T, 'getBalanceSheet', { asOf: td });
+ok(Math.abs(bs2.totalAssets - bs2.totalLiabilities - bs2.totalEquity) < 0.02, 'balance sheet still balances with cash sessions ' + JSON.stringify([bs2.totalAssets, bs2.totalLiabilities, bs2.totalEquity]));
+const rp2 = api(T, 'getReport', { from: td, to: td });
+ok(rp2.cashOverShort === 100 && rp2.cashierFines === 150, 'P&L over/short and fines ' + JSON.stringify([rp2.cashOverShort, rp2.cashierFines]));
+// manager closes someone else's drawer
+api(K, 'openDrawer', { notes: { 1000: 1 } });
+const mc = api(T, 'closeDrawer', { sessionId: api(T, 'getSessions', { status: 'Open' })[0].id, notes: { 1000: 1 } });
+ok(mc.difference === 0 && mc.fine === 0, 'manager close, no fine');
+console.log('CASH OK - ' + pass + ' checks');
