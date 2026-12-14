@@ -53,7 +53,8 @@ Passwords are stored as SHA-256 hashes. Each login gets a session token (6 hours
 ## Install
 
 1. Create a **new** Google Sheet → *Extensions → Apps Script*.
-2. Replace `Code.gs` with this repo's `Code.gs`. Add an HTML file named **`Index`** and paste `Index.html`.
+2. **Easiest:** delete everything in `Code.gs` and paste the whole of `dist/Code.gs` (one file, the screens are built in). No HTML file is needed.
+   *Or* paste this repo's `Code.gs`, add an HTML file named **`Index`** and paste `Index.html`.
 3. (Optional) *Project settings → Show appsscript.json* and paste `appsscript.json` (sets time zone Asia/Karachi).
 4. Select `setup` in the toolbar and press **Run** once. Accept the permissions. All sheets are created.
 5. *Deploy → New deployment → Web app*: Execute as **Me**, Who has access **Anyone**. Open the URL.
@@ -61,6 +62,8 @@ Passwords are stored as SHA-256 hashes. Each login gets a session token (6 hours
 7. *Settings → General*: business name, tax, etc. *Settings → Branches*: rename "Main Branch", add more branches. *Settings → Users*: add cashiers / order takers.
 8. *Menu & Recipes → Standard Recipe Library*: import the recipes you sell, then edit quantities and prices.
 9. *Vendors* → add vendors, then *Purchases → New Purchase Bill* to bring stock in (or *Stock → Opening Stock*).
+
+`dist/Code.gs` is generated with `node tools/build-single.js` after any change to `Code.gs` or `Index.html`.
 
 After changing the code later: *Deploy → Manage deployments → Edit → New version → Deploy*.
 
