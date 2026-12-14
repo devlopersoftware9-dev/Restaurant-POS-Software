@@ -908,7 +908,7 @@ function payOrder_(p, ctx) {
   // deduct stock line by line so each line gets its own cost
   const bk = book_(ctx.user), date = now_();
   let cost = 0;
-  const lineCost = {};
+  const lineCost = [];
   details.forEach(function (d) {
     const use = lineUsage_(M, d.Type, d.Ref_ID, num_(d.Qty), {});
     let c = 0;
@@ -916,10 +916,10 @@ function payOrder_(p, ctx) {
       const rate = bk.move({ branch: order.Branch_ID, mat: mid, qty: -use[mid], type: 'SALE', ref: order.Order_ID, note: order.Order_No + ' ' + d.Name, date: date });
       c += use[mid] * num_(rate);
     });
-    lineCost[d._row] = r2_(c); cost += c;
+    lineCost.push([d._row, r2_(c)]); cost += c;
   });
   bk.commit();
-  Object.keys(lineCost).forEach(function (row) { update_('Order_Details', Number(row), { Cost: lineCost[row] }); });
+  lineCost.forEach(function (x) { update_('Order_Details', x[0], { Cost: x[1] }); });
   update_('Orders', order._row, { Discount: pr.discount, Tax: pr.tax, Total: pr.total, Cost: r2_(cost), Status: 'Paid', Pay_Method: method,
     Paid_Amount: paid, Change_Due: r2_(Math.max(paid - pr.total, 0)), Cashier: str_(ctx.user.Username), Paid_At: date, Session_ID: sess ? sess.Session_ID : '' });
   const receipt = ordersList_(function (o) { return o.Order_ID === order.Order_ID; })[0];

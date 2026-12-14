@@ -236,6 +236,7 @@ const csv = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
 const opt = (v, t, sel) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(t)}</option>`;
 const byName = (a, b) => a.name.localeCompare(b.name);
 
+const WEB = !!window.RPOS;          // true = web version (Firebase), false = Google Apps Script version
 let TOKEN = localStorage.getItem('rpos_token') || '';
 let B = null;               // bootstrap data from server
 let PAGE = '';
@@ -1333,9 +1334,9 @@ async function delCapital(id) {
 /* ================================================================ SETTINGS */
 let STAB = 'general';
 PAGES.settings = function () {
-  const tabs = [['general', 'sliders', 'General'], ['branches', 'shop', 'Branches'], ['users', 'person-badge', 'Users'], ['units', 'rulers', 'Units'], ['import', 'cloud-download', 'Import old data']];
+  const tabs = [['general', 'sliders', 'General'], ['branches', 'shop', 'Branches'], ['users', 'person-badge', 'Users'], ['units', 'rulers', 'Units'], ['import', 'cloud-download', 'Import old data']].concat(WEB ? [['backup', 'shield-check', 'Backup']] : []);
   $('content').innerHTML = `<div class="tabs-x">${tabs.map(t => `<button class="${STAB === t[0] ? 'on' : ''}" onclick="STAB='${t[0]}';PAGES.settings()"><i class="bi bi-${t[1]}"></i> ${t[2]}</button>`).join('')}</div><div id="sBody"></div>`;
-  ({ general: setGeneral, branches: setBranches, users: setUsers, units: setUnits, import: setImport })[STAB]();
+  ({ general: setGeneral, branches: setBranches, users: setUsers, units: setUnits, import: setImport, backup: setBackup })[STAB]();
 };
 function setGeneral() {
   const s = B.settings;
@@ -1418,14 +1419,60 @@ async function delUnit(id) {
   if (await run('deleteUnit', { id }, 'Done.')) PAGES.settings();
 }
 function setImport() {
+  const bn = esc((B.branches.find(b => b.id === B.branchId) || {}).name || '');
+  const what = `Units, raw materials (current stock becomes opening stock of <b>${bn}</b>), menu items, recipes, deals, users and vendor names are copied. The old sheet is not changed. This works only on an empty system.`;
+  if (WEB) {
+    $('sBody').innerHTML = `<div class="cardx"><div class="bd"><h6 class="fw-bold">Import data from the old system (v2)</h6>
+      <p class="text-mut small">Open the old Google Sheet → <b>File → Download → Microsoft Excel (.xlsx)</b>. Then choose that file here. ${what} Imported staff need a new password: Settings → Users → open the user → type a password → Save.</p>
+      <div class="d-flex gap-2"><input id="oldFile" type="file" accept=".xlsx,.xls" class="form-control"><button class="btn btn-brand text-nowrap" onclick="importOld()"><i class="bi bi-cloud-upload"></i> Import</button></div></div></div>`;
+    return;
+  }
   $('sBody').innerHTML = `<div class="cardx"><div class="bd"><h6 class="fw-bold">Import data from the old system (v2)</h6>
-    <p class="text-mut small">Paste the ID of the old Google Sheet (the part of its URL after <code>/d/</code>). Units, raw materials (current stock becomes opening stock of <b>${esc((B.branches.find(b => b.id === B.branchId) || {}).name || '')}</b>), menu items, recipes, deals, users and vendor names are copied. The old sheet is not changed. This works only on an empty system.</p>
+    <p class="text-mut small">Paste the ID of the old Google Sheet (the part of its URL after <code>/d/</code>). ${what}</p>
     <div class="d-flex gap-2"><input id="oldId" class="form-control" placeholder="Old spreadsheet ID"><button class="btn btn-brand text-nowrap" onclick="importOld()"><i class="bi bi-cloud-download"></i> Import</button></div></div></div>`;
 }
+// SheetJS for reading .xlsx, with several CDNs because some networks block one of them
+function ensureXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  const urls = ['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js'];
+  return urls.reduce((p, u) => p.catch(() => new Promise((ok, no) => {
+    const sc = document.createElement('script'); sc.src = u; sc.onload = () => window.XLSX ? ok(window.XLSX) : no(); sc.onerror = () => { sc.remove(); no(); };
+    document.head.appendChild(sc);
+  })), Promise.reject()).catch(() => { throw new Error('Could not load the Excel reader. Check the internet and try again.'); });
+}
 async function importOld() {
-  if (!val('oldId')) return toast('Enter the spreadsheet ID.', 'warning');
-  const r = await run('importOld', { spreadsheetId: val('oldId') });
+  let p;
+  if (WEB) {
+    const f = $('oldFile').files[0];
+    if (!f) return toast('Choose the .xlsx file first.', 'warning');
+    try {
+      const X = await ensureXLSX();
+      const wb = X.read(await f.arrayBuffer(), { type: 'array', cellDates: false });
+      const book = {};
+      wb.SheetNames.forEach(n => { book[n] = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }); });
+      p = { workbook: book };
+    } catch (e) { return toast(e.message || 'Could not read this file.', 'danger'); }
+  } else {
+    if (!val('oldId')) return toast('Enter the spreadsheet ID.', 'warning');
+    p = { spreadsheetId: val('oldId') };
+  }
+  const r = await run('importOld', p);
   if (r) toast('Imported: ' + Object.keys(r.imported).map(k => r.imported[k] + ' ' + k).join(', '));
+}
+function setBackup() {
+  $('sBody').innerHTML = `<div class="cardx"><div class="bd"><h6 class="fw-bold">Backup</h6>
+    <p class="text-mut small">All data is saved in your Firebase database and a copy is kept on every device that uses the system. For extra safety, download a full backup file (all tables) once a week and keep it in Google Drive or on a USB.</p>
+    <button class="btn btn-brand" onclick="downloadBackup()"><i class="bi bi-download"></i> Download full backup (.json)</button></div></div>`;
+}
+async function downloadBackup() {
+  const r = await run('backup');
+  if (!r || !r.tables) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(r)], { type: 'application/json' }));
+  a.download = 'restaurant-pos-backup-' + today() + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('Backup downloaded.');
 }
 function openPassword() {
   modal({
@@ -1622,7 +1669,7 @@ function staffEntryModal(uid, type) {
 const HELP = [
   ['start', 'Getting started', `
     <ol>
-      <li><b>Sign in</b> as <code>admin</code>. On a new system the password is <code>admin123</code>; change it at once with the key button at the bottom of the left menu.</li>
+      <li><b>Sign in</b> as the Admin. ${WEB ? 'On a new system the first username and password you type become the Admin login.' : 'On a new system the login is <code>admin</code> / <code>admin123</code>; change it at once with the key button at the bottom of the left menu.'}</li>
       <li><b>Settings → General</b>: business name, currency, tax %, receipt footer, order types, payment methods, expense categories, and the opening cash and bank balance on the day you start.</li>
       <li><b>Settings → Branches</b>: rename "Main Branch" and add your other branches.</li>
       <li><b>Settings → Users</b>: create a login for every staff member and give each one a role and a branch.</li>
@@ -1649,7 +1696,7 @@ const HELP = [
       <tr><td><b>Order Taker</b></td><td>POS only: takes orders and sends them to the cashier.</td></tr></table>
     <ul><li>Forgot a password? The admin opens the user, types a new password and saves.</li>
       <li>Someone leaves: set the user to <b>Inactive</b>. Their old orders keep their name.</li>
-      <li>Passwords are stored encrypted (hashed). A login lasts 6 hours of inactivity.</li></ul>`],
+      <li>Passwords are stored encrypted (hashed)${WEB ? ' and must be at least 6 characters' : ''}. A login lasts 6 hours of inactivity.</li></ul>`],
   ['daily', 'Daily work: orders and payments', `
     <ol>
       <li><b>POS</b>: pick Dine-In, Takeaway or Delivery, add the table or customer, tap items. Tiles show <span class="pill p-bad">OUT</span> or "3 left" from the current stock.</li>
@@ -1712,13 +1759,16 @@ const HELP = [
       <tr><td>Staff logins and roles</td><td>Settings → Users</td></tr>
       <tr><td>Branch name, address, phone on receipt</td><td>Settings → Branches</td></tr>
       <tr><td>Receipt paper size 80 / 58 mm</td><td>Settings → General (saved per device)</td></tr></table>
-    <p class="mt-2"><b>Data</b> lives in the Google Sheet (one tab per table: Orders, Materials, Stock_Moves …). Do not delete rows there by hand; use the app so stock and ledgers stay correct. Google Sheets keeps version history (File → Version history) as a backup.</p>
-    <p><b>Code changes</b>: open the Sheet → Extensions → Apps Script, edit <code>Code.gs</code> or <code>Index</code>, save, then Deploy → Manage deployments → Edit → New version → Deploy. The web address stays the same.</p>`],
+    ${WEB ? `<p class="mt-2"><b>Data</b> lives in your free <b>Firebase</b> database (Google Cloud) and a copy is kept on every device, so screens open instantly and all branches stay in sync live. Every save is checked on the server, so two cashiers can never use the same stock or order number. Download a <b>backup</b> every week: Settings → Backup.</p>
+    <p><b>Internet</b>: saving needs internet. If the connection drops, the app shows "No internet connection. Nothing was saved." Just try again when it is back.</p>
+    <p><b>Code changes</b>: the code is in GitHub (Code.gs + Index.html). After a change, <code>node tools/build-web.js</code> rebuilds the <code>docs</code> folder and GitHub Pages publishes it. The link stays the same.</p>`
+    : `<p class="mt-2"><b>Data</b> lives in the Google Sheet (one tab per table: Orders, Materials, Stock_Moves …). Do not delete rows there by hand; use the app so stock and ledgers stay correct. Google Sheets keeps version history (File → Version history) as a backup.</p>
+    <p><b>Code changes</b>: open the Sheet → Extensions → Apps Script, edit <code>Code.gs</code> or <code>Index</code>, save, then Deploy → Manage deployments → Edit → New version → Deploy. The web address stays the same.</p>`}`],
   ['devices', 'Mobile, tablet and desktop', `
     <ul>
       <li>The system is a web app: open the same link in Chrome on any phone, tablet or computer. No install needed.</li>
       <li>On a phone, use the ☰ button for the menu; on POS the orange bar at the bottom shows the cart.</li>
-      <li>Add it to the home screen (Chrome menu → Add to Home screen) to open it like an app.</li>
+      <li>Add it to the home screen (Chrome menu → Add to Home screen / Install app) to open it like an app.</li>
       <li>Receipts print through the browser's print dialog to any connected receipt printer.</li>
     </ul>`]
 ];

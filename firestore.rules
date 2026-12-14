@@ -1,0 +1,40 @@
+rules_version = '2';
+// Restaurant POS - Firestore security rules.
+// Paste this whole file in Firebase console > Firestore Database > Rules, then press Publish.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function memberDoc() { return get(/databases/$(db)/documents/members/$(request.auth.uid)); }
+    function isMember() {
+      return signedIn() && exists(/databases/$(db)/documents/members/$(request.auth.uid)) && memberDoc().data.active == true;
+    }
+    function isAdmin() { return isMember() && memberDoc().data.role == 'Admin'; }
+    function firstSetup() { return signedIn() && !exists(/databases/$(db)/documents/meta/setup); }
+
+    // username -> login e-mail (needed before sign-in). Only single lookups, no listing.
+    match /logins/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if isAdmin() || firstSetup();
+    }
+    // who may use the system (Admin manages it from Settings > Users)
+    match /members/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isMember());
+      allow write: if isAdmin()
+        || (firstSetup() && uid == request.auth.uid && request.resource.data.role == 'Admin'
+            && existsAfter(/databases/$(db)/documents/meta/setup));
+    }
+    match /meta/setup {
+      allow get: if true;
+      allow create: if firstSetup();
+    }
+    match /meta/seq {
+      allow read, write: if isMember();
+      allow create: if firstSetup();
+    }
+    // all business data (orders, stock, accounts ...) is kept in "chunks"
+    match /chunks/{id} {
+      allow read, write: if isMember();
+    }
+  }
+}

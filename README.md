@@ -50,7 +50,30 @@ Each branch keeps its own average. Sales, wastage and transfers leave at the cur
 
 Passwords are stored as SHA-256 hashes. Each login gets a session token (6 hours, renewed on use) and every server call checks the token and the role.
 
-## Install
+## Web version (recommended): Firebase + GitHub Pages, free and fast
+
+No Google Sheets. The same business logic runs in the browser, data is saved in **Firebase Firestore** (free Spark plan)
+and a copy is kept on every device, so screens open instantly and all branches sync live.
+
+* Live app: `https://devlopersoftware9-dev.github.io/Restaurant-POS-Software/` (GitHub Pages, folder `docs/`).
+* Without a Firebase config it runs in **demo mode** (data only in that browser, login admin / admin123).
+
+**Connect your database (one time)**
+1. console.firebase.google.com → Add project (Analytics off).
+2. Build → Authentication → Email/Password → Enable.
+3. Build → Firestore Database → Create (asia-south1, production mode). Rules tab → paste `firestore.rules` → Publish.
+4. Project settings → Your apps → Web `</>` → copy the `firebaseConfig` into `docs/js/firebase-config.js` as `window.FIREBASE_CONFIG = {...}`.
+5. Open the link. The first username + password typed on the login page becomes the **Admin** (password 6+ characters).
+
+**How data is stored**: tables are kept in "chunk" documents of ~48 KB (`chunks/{Table~date~n}`); busy tables start new
+chunks every day, so a save uploads only a small piece. Each save is one transaction on `meta/seq`; if another device saved
+first, the device downloads the change and runs the action again, so stock and order numbers never clash.
+Logins are Firebase accounts (`logins/{username}` → e-mail, `members/{uid}` → role/active, enforced by the rules).
+
+**After changing Code.gs or Index.html**: `node tools/build-web.js` (rebuilds `docs/`), commit and push.
+Tests against the Firebase emulator live in the PR description.
+
+## Install (Google Apps Script version)
 
 1. Create a **new** Google Sheet → *Extensions → Apps Script*.
 2. **Easiest:** delete everything in `Code.gs` and paste the whole of `dist/Code.gs` (one file, the screens are built in). No HTML file is needed.
