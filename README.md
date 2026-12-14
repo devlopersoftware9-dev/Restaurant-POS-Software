@@ -20,9 +20,16 @@ raw-material inventory, recipes (BOM), vendors, vendor ledger, payments, expense
 | **Vendors & Ledger** | Vendor master with opening balance. Ledger with bills (credit), payments (debit) and running balance, date range, print. |
 | **Vendor Payments** | Cash / bank / cheque payments with reference. |
 | **Expenses** | Branch expenses by category. |
-| **Sales & Profit** | Net sales, discount, tax, recipe cost (COGS), gross profit, expenses, wastage, net profit, payment methods, order types, item-wise and day-wise sales. Per branch or **All Branches**. |
+| **Sales Report** | Net sales, discount, tax, payment methods, order types, item-wise and day-wise sales. Per branch or **All Branches**. |
+| **Profit & Loss** | Revenue, recipe cost (COGS, weighted average), gross profit and margin, expenses by category, wastage, net profit and net margin, for any dates, per branch or all branches. |
+| **Balance Sheet** | Whole business as on a date: cash, bank, customer receivable, inventory; vendor payables, tax payable; opening equity, owner capital and drawings, retained profit. Shows Balanced / Not balanced. |
+| **Help & User Guide** | Built into the app for every user: getting started, branches, users and roles, daily workflow, the weighted average cost formula, recipes, accounts, reports, where to change what, mobile use. |
 | **Stock Report** | Opening, purchased, transfer in, sold (by recipes), wastage, count adjustment, transfer out, closing and value for any date range. |
-| **Settings** | Business name, currency, tax %, receipt footer, order types, payment methods, expense categories, allow negative stock; Branches; Users; Units; import from the old v2 sheet. |
+| **Settings** | Business name, currency, tax %, receipt footer, opening cash and bank balance, order types, payment methods, expense categories, allow negative stock; Branches; Users; Units; import from the old v2 sheet. |
+
+### Weighted average cost
+New average cost = (current stock × current average cost + purchased qty × purchase rate) ÷ (current stock + purchased qty).
+Each branch keeps its own average. Sales, wastage and transfers leave at the current average and do not change it.
 
 ### How stock works
 * Every raw material has a **stock unit** (GRM, ML, PCS …). Purchases can be in bigger units (KG, L, DZN, or your own like TRAY = 30 PCS).

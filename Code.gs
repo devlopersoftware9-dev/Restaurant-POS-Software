@@ -25,7 +25,7 @@
 
 const SPREADSHEET_ID = '';            // leave empty when the script is bound to the sheet
 const DT_FMT = 'yyyy-MM-dd HH:mm:ss';
-const SCHEMA_VERSION = 'v3.0';
+const SCHEMA_VERSION = 'v3.1';
 const SESSION_SECONDS = 21600;        // 6 hours (CacheService maximum)
 const EPS = 0.00001;
 
@@ -49,7 +49,8 @@ const SCHEMA = {
   Purchase_Bills:  ['Bill_ID', 'Bill_No', 'Branch_ID', 'Vendor_ID', 'Bill_Date', 'Total', 'Note', 'Created_By', 'Created_At'],
   Purchase_Lines:  ['Line_ID', 'Bill_ID', 'Material_ID', 'Qty', 'Unit', 'Qty_Stock', 'Rate', 'Amount'],
   Vendor_Payments: ['Payment_ID', 'Vendor_ID', 'Branch_ID', 'Pay_Date', 'Amount', 'Method', 'Reference', 'Bill_ID', 'Note', 'Created_By', 'Created_At'],
-  Expenses:        ['Expense_ID', 'Branch_ID', 'Exp_Date', 'Category', 'Amount', 'Method', 'Paid_To', 'Note', 'Created_By', 'Created_At']
+  Expenses:        ['Expense_ID', 'Branch_ID', 'Exp_Date', 'Category', 'Amount', 'Method', 'Paid_To', 'Note', 'Created_By', 'Created_At'],
+  Capital_Entries: ['Entry_ID', 'Entry_Date', 'Type', 'Amount', 'Method', 'Note', 'Created_By', 'Created_At']
 };
 
 const DEFAULT_SETTINGS = {
@@ -61,7 +62,9 @@ const DEFAULT_SETTINGS = {
   Default_Reorder_Level: '1000',
   Order_Types: 'Dine-In,Takeaway,Delivery',
   Pay_Methods: 'Cash,Card,Online,Credit',
-  Expense_Categories: 'Salaries,Rent,Electricity,Gas,Water,Maintenance,Fuel,Marketing,Misc'
+  Expense_Categories: 'Salaries,Rent,Electricity,Gas,Water,Maintenance,Fuel,Marketing,Misc',
+  Opening_Cash: '0',          // cash in hand on the day the system was started (for the balance sheet)
+  Opening_Bank: '0'           // bank balance on the day the system was started
 };
 
 // [Unit_Name, Base_Unit, Factor]  Factor = how many BASE units are in 1 of this unit
@@ -254,10 +257,10 @@ function login(username, password) {
   ensureSetup_();
   C_ = {};
   username = low_(username); password = str_(password);
-  if (!username || !password) throw new Error('Username aur password likhein.');
+  if (!username || !password) throw new Error('Enter username and password.');
   const u = read_('Users').find(function (x) { return low_(x.Username) === username; });
-  if (!u || str_(u.Password_Hash) !== hash_(password)) throw new Error('Username ya password ghalat hai.');
-  if (!yes_(u.Active)) throw new Error('Yeh user band (inactive) hai. Admin se rabta karein.');
+  if (!u || str_(u.Password_Hash) !== hash_(password)) throw new Error('Wrong username or password.');
+  if (!yes_(u.Active)) throw new Error('This user is inactive. Please contact the admin.');
   const token = Utilities.getUuid() + Utilities.getUuid();
   CacheService.getScriptCache().put('tok_' + token, u.User_ID, SESSION_SECONDS);
   const ctx = makeCtx_(u, '');
@@ -281,7 +284,7 @@ function can_(user, perm) {
 }
 function makeCtx_(u, wanted) {
   const branches = read_('Branches').filter(function (b) { return yes_(b.Active); });
-  if (!branches.length) throw new Error('Koi active branch nahi. Settings > Branches mein branch banayein.');
+  if (!branches.length) throw new Error('No active branch. Create one in Settings > Branches.');
   const fixed = u.Role !== 'Admin' && str_(u.Branch_ID);
   let bid = fixed ? str_(u.Branch_ID) : str_(wanted);
   if (bid === 'ALL' && fixed) bid = str_(u.Branch_ID);
@@ -289,7 +292,7 @@ function makeCtx_(u, wanted) {
   return { user: u, branchId: bid, canAll: !fixed };
 }
 function needBranch_(ctx) {
-  if (ctx.branchId === 'ALL') throw new Error('Pehle upar se ek branch select karein.');
+  if (ctx.branchId === 'ALL') throw new Error('Select a branch from the top bar first.');
   return ctx.branchId;
 }
 
@@ -301,7 +304,7 @@ function api(token, action, p) {
   const user = auth_(token);
   const A = ACTIONS[action];
   if (!A) throw new Error('Unknown action: ' + action);
-  if (A.perm && !can_(user, A.perm)) throw new Error('Aap ko is kaam ki ijazat nahi (' + user.Role + ').');
+  if (A.perm && !can_(user, A.perm)) throw new Error('You do not have permission for this (' + user.Role + ').');
   p = p || {};
   const ctx = makeCtx_(user, p.branchId);
   const res = A.write ? withLock_(function () { return A.fn(p, ctx); }) : A.fn(p, ctx);
@@ -347,6 +350,10 @@ const ACTIONS = {
   // reports
   getReport:       { perm: 'reports', fn: getReport_ },
   getStockReport:  { perm: 'reports', fn: getStockReport_ },
+  getBalanceSheet: { perm: 'reports', fn: getBalanceSheet_ },
+  getCapital:      { perm: 'accounts', fn: getCapital_ },
+  saveCapital:     { perm: 'admin', write: true, fn: saveCapital_ },
+  deleteCapital:   { perm: 'admin', write: true, fn: deleteCapital_ },
   // admin
   saveBranch:      { perm: 'admin', write: true, fn: saveBranch_ },
   saveUser:        { perm: 'admin', write: true, fn: saveUser_ },
@@ -410,8 +417,8 @@ function boot_(ctx) {
 
 function changePassword_(p, ctx) {
   const u = ctx.user;
-  if (str_(u.Password_Hash) !== hash_(str_(p.oldPassword))) throw new Error('Purana password ghalat hai.');
-  if (str_(p.newPassword).length < 4) throw new Error('Naya password kam az kam 4 characters ka ho.');
+  if (str_(u.Password_Hash) !== hash_(str_(p.oldPassword))) throw new Error('Current password is wrong.');
+  if (str_(p.newPassword).length < 4) throw new Error('New password must be at least 4 characters.');
   update_('Users', u._row, { Password_Hash: hash_(str_(p.newPassword)) });
   return { ok: true };
 }
@@ -425,9 +432,9 @@ function findUnit_(units, name) { const n = up_(name); return units.find(functio
 function unitFactor_(units, from, to) {
   if (up_(from) === up_(to)) return 1;
   const f = findUnit_(units, from), t = findUnit_(units, to);
-  if (!f || !t) throw new Error('Unit list mein nahi mila (' + from + ' / ' + to + ').');
-  if (f.base !== t.base) throw new Error(f.name + ' ko ' + t.name + ' mein convert nahi kar sakte (alag qisam ke units).');
-  if (f.factor <= 0 || t.factor <= 0) throw new Error('Units list mein factor ghalat hai.');
+  if (!f || !t) throw new Error('Unit not found in the units list (' + from + ' / ' + to + ').');
+  if (f.base !== t.base) throw new Error(f.name + ' cannot be converted to ' + t.name + ' (different unit types).');
+  if (f.factor <= 0 || t.factor <= 0) throw new Error('Invalid factor in the units list.');
   return f.factor / t.factor;
 }
 function compatible_(units, a, b) { try { unitFactor_(units, a, b); return true; } catch (e) { return false; } }
@@ -435,22 +442,22 @@ function compatible_(units, a, b) { try { unitFactor_(units, a, b); return true;
 function saveUnit_(p) {
   const name = up_(p.name);
   let base = up_(p.base), factor = num_(p.factor);
-  if (!name) throw new Error('Unit ka naam likhein.');
+  if (!name) throw new Error('Enter the unit name.');
   const units = units_();
-  if (units.some(function (u) { return u.name === name && u.id !== p.id; })) throw new Error('Unit "' + name + '" pehle se mojood hai.');
+  if (units.some(function (u) { return u.name === name && u.id !== p.id; })) throw new Error('Unit "' + name + '" already exists.');
   const cur = p.id ? units.find(function (u) { return u.id === p.id; }) : null;
-  if (p.id && !cur) throw new Error('Unit nahi mila.');
+  if (p.id && !cur) throw new Error('Unit not found.');
   if (!base || base === name) { base = name; factor = 1; }
   else {
     const b = units.find(function (u) { return u.name === base; });
-    if (!b || b.base !== b.name) throw new Error('"' + base + '" base unit nahi hai.');
-    if (factor <= 0) throw new Error('Factor 0 se zyada ho (misal: 1 KG = 1000 GRM to factor 1000).');
+    if (!b || b.base !== b.name) throw new Error('"' + base + '" is not a base unit.');
+    if (factor <= 0) throw new Error('Factor must be more than 0 (example: 1 KG = 1000 GRM, so factor 1000).');
   }
   if (cur) {
     const used = read_('Materials').some(function (m) { return up_(m.Unit) === cur.name; }) ||
                  read_('Recipes').some(function (r) { return up_(r.Unit) === cur.name; });
     if (used && (cur.name !== name || cur.base !== base || cur.factor !== factor))
-      throw new Error(cur.name + ' materials/recipes mein use ho raha hai, is liye change nahi ho sakta.');
+      throw new Error(cur.name + ' is used by materials or recipes, so it cannot be changed.');
     const row = read_('Units').find(function (u) { return u.Unit_ID === p.id; })._row;
     update_('Units', row, { Unit_Name: name, Base_Unit: base, Factor: factor });
   } else {
@@ -460,12 +467,12 @@ function saveUnit_(p) {
 }
 function deleteUnit_(p) {
   const u = read_('Units').find(function (x) { return x.Unit_ID === p.id; });
-  if (!u) throw new Error('Unit nahi mila.');
+  if (!u) throw new Error('Unit not found.');
   const n = up_(u.Unit_Name);
   if (read_('Materials').some(function (m) { return up_(m.Unit) === n; }) || read_('Recipes').some(function (r) { return up_(r.Unit) === n; }))
-    throw new Error(n + ' use ho raha hai, delete nahi ho sakta.');
+    throw new Error(n + ' is in use and cannot be deleted.');
   if (read_('Units').some(function (x) { return x.Unit_ID !== p.id && up_(x.Base_Unit) === n; }))
-    throw new Error('Doosre units ' + n + ' par depend karte hain.');
+    throw new Error('Other units depend on ' + n + '.');
   deleteRows_('Units', [u._row]);
   return { units: units_() };
 }
@@ -504,7 +511,7 @@ function book_(user) {
   return {
     state: state,
     move: function (mv) {
-      if (!mats[mv.mat]) throw new Error('Material nahi mila (' + mv.mat + ').');
+      if (!mats[mv.mat]) throw new Error('Material not found (' + mv.mat + ').');
       const s = state(mv.branch, mv.mat), q = r4_(mv.qty);
       if (!q) return;
       let rate;
@@ -536,9 +543,9 @@ function book_(user) {
       const bad = Object.keys(st).map(function (k) { return st[k]; })
         .filter(function (s) { return s.touched && s.qty < -EPS && s.qty < s.start - EPS; });
       if (bad.length) {
-        throw new Error('Stock kam hai, yeh kaam nahi ho sakta:\n' + bad.map(function (s) {
+        throw new Error('Not enough stock for this:\n' + bad.map(function (s) {
           const m = mats[s.m];
-          return '• ' + m.Material_Name + ': ' + r4_(s.start) + ' ' + m.Unit + ' mojood, ' + r4_(s.start - s.qty) + ' ' + m.Unit + ' chahiye';
+          return '• ' + m.Material_Name + ': ' + r4_(s.start) + ' ' + m.Unit + ' available, ' + r4_(s.start - s.qty) + ' ' + m.Unit + ' needed';
         }).join('\n'));
       }
     },
@@ -562,21 +569,21 @@ function book_(user) {
 /* ============================ MATERIALS ==================================== */
 function saveMaterial_(p) {
   const name = str_(p.name);
-  if (!name) throw new Error('Material ka naam likhein.');
+  if (!name) throw new Error('Enter the material name.');
   const units = units_();
   const u = findUnit_(units, p.unit);
-  if (!u) throw new Error('List se unit select karein.');
+  if (!u) throw new Error('Select a unit from the list.');
   const all = read_('Materials');
-  if (all.some(function (m) { return m.Material_ID !== p.id && low_(m.Material_Name) === low_(name); })) throw new Error('Is naam ka material pehle se hai.');
+  if (all.some(function (m) { return m.Material_ID !== p.id && low_(m.Material_Name) === low_(name); })) throw new Error('A material with this name already exists.');
   const rec = { Material_Name: name, Category: str_(p.category) || 'General', Unit: u.name,
     Reorder_Level: p.reorder === '' || p.reorder == null ? '' : num_(p.reorder), Active: p.active === false ? 'No' : 'Yes' };
   if (p.id) {
     const m = all.find(function (x) { return x.Material_ID === p.id; });
-    if (!m) throw new Error('Material nahi mila.');
+    if (!m) throw new Error('Material not found.');
     if (up_(m.Unit) !== u.name) {
       const used = read_('Stock_Moves').some(function (x) { return x.Material_ID === p.id; });
-      if (used && !compatible_(units, m.Unit, u.name)) throw new Error('Stock entries ke baad unit sirf usi qisam mein badal sakta hai.');
-      if (used) throw new Error('Is material ki stock entries hain, unit change nahi ho sakta. Sirf naam / category / reorder badlein.');
+      if (used && !compatible_(units, m.Unit, u.name)) throw new Error('After stock entries the unit can only change within the same unit type.');
+      if (used) throw new Error('This material has stock entries, so its unit cannot change. You can change name, category and reorder level.');
     }
     update_('Materials', m._row, rec);
   } else {
@@ -586,11 +593,11 @@ function saveMaterial_(p) {
 }
 function deleteMaterial_(p) {
   const m = read_('Materials').find(function (x) { return x.Material_ID === p.id; });
-  if (!m) throw new Error('Material nahi mila.');
+  if (!m) throw new Error('Material not found.');
   const rec = read_('Recipes').filter(function (x) { return x.Material_ID === p.id; });
-  if (rec.length) throw new Error('"' + m.Material_Name + '" ' + rec.length + ' recipe(s) mein use ho raha hai. Pehle recipe se hatayein, ya material ko Inactive kar dein.');
+  if (rec.length) throw new Error('"' + m.Material_Name + '" is used in ' + rec.length + ' recipe(s). Remove it from those recipes first, or make the material Inactive.');
   if (read_('Stock_Moves').some(function (x) { return x.Material_ID === p.id; }))
-    throw new Error('"' + m.Material_Name + '" ki stock history hai. Delete ki jagah Inactive kar dein.');
+    throw new Error('"' + m.Material_Name + '" has stock history. Make it Inactive instead of deleting.');
   deleteRows_('Materials', [m._row]);
   const bs = read_('Branch_Stock').filter(function (x) { return x.Material_ID === p.id; }).map(function (x) { return x._row; });
   if (bs.length) deleteRows_('Branch_Stock', bs);
@@ -606,21 +613,21 @@ function deleteMaterial_(p) {
 function stockAdjust_(p, ctx) {
   const bid = needBranch_(ctx);
   const mode = up_(p.mode);
-  if (['WASTAGE', 'COUNT', 'OPENING'].indexOf(mode) === -1) throw new Error('Ghalat adjustment type.');
-  if (!p.lines || !p.lines.length) throw new Error('Kam az kam ek material add karein.');
+  if (['WASTAGE', 'COUNT', 'OPENING'].indexOf(mode) === -1) throw new Error('Invalid adjustment type.');
+  if (!p.lines || !p.lines.length) throw new Error('Add at least one material.');
   const date = isDate_(p.date) ? stamp_(p.date) : now_();
   const ref = genId_('ADJ'), bk = book_(ctx.user);
   const mats = keyBy_(read_('Materials'), 'Material_ID');
   p.lines.forEach(function (l, i) {
     const m = mats[l.materialId];
-    if (!m) throw new Error('Line ' + (i + 1) + ': material select karein.');
+    if (!m) throw new Error('Line ' + (i + 1) + ': select a material.');
     const q = num_(l.qty);
     if (mode === 'COUNT') {
-      if (q < 0) throw new Error(m.Material_Name + ': count manfi nahi ho sakta.');
+      if (q < 0) throw new Error(m.Material_Name + ': count cannot be negative.');
       const diff = r4_(q - bk.state(bid, l.materialId).qty);
       bk.move({ branch: bid, mat: l.materialId, qty: diff, type: 'COUNT', ref: ref, note: str_(p.note), date: date });
     } else {
-      if (q <= 0) throw new Error(m.Material_Name + ': quantity 0 se zyada ho.');
+      if (q <= 0) throw new Error(m.Material_Name + ': quantity must be more than 0.');
       if (mode === 'WASTAGE') bk.move({ branch: bid, mat: l.materialId, qty: -q, type: 'WASTAGE', ref: ref, note: str_(p.note), date: date });
       else bk.move({ branch: bid, mat: l.materialId, qty: q, rate: num_(l.rate), type: 'OPENING', ref: ref, note: str_(p.note), date: date });
     }
@@ -632,15 +639,15 @@ function stockAdjust_(p, ctx) {
 /** p = { toBranch, date, note, lines:[{materialId, qty}] } (from = current branch) */
 function stockTransfer_(p, ctx) {
   const from = needBranch_(ctx), to = str_(p.toBranch);
-  if (!read_('Branches').some(function (b) { return b.Branch_ID === to && yes_(b.Active); })) throw new Error('Jis branch ko bhejna hai woh select karein.');
-  if (to === from) throw new Error('Same branch mein transfer nahi ho sakta.');
-  if (!p.lines || !p.lines.length) throw new Error('Kam az kam ek material add karein.');
+  if (!read_('Branches').some(function (b) { return b.Branch_ID === to && yes_(b.Active); })) throw new Error('Select the branch to send stock to.');
+  if (to === from) throw new Error('Cannot transfer to the same branch.');
+  if (!p.lines || !p.lines.length) throw new Error('Add at least one material.');
   const date = isDate_(p.date) ? stamp_(p.date) : now_();
   const ref = genId_('TRF'), bk = book_(ctx.user);
   const br = keyBy_(read_('Branches'), 'Branch_ID');
   p.lines.forEach(function (l) {
     const q = num_(l.qty);
-    if (q <= 0) throw new Error('Quantity 0 se zyada ho.');
+    if (q <= 0) throw new Error('Quantity must be more than 0.');
     const rate = bk.move({ branch: from, mat: l.materialId, qty: -q, type: 'TRANSFER_OUT', ref: ref, note: 'To ' + br[to].Branch_Name + (p.note ? ' - ' + p.note : ''), date: date });
     bk.move({ branch: to, mat: l.materialId, qty: q, rate: rate, type: 'TRANSFER_IN', ref: ref, note: 'From ' + br[from].Branch_Name + (p.note ? ' - ' + p.note : ''), date: date });
   });
@@ -703,11 +710,11 @@ function cleanRecipe_(lines, units, mats) {
   (lines || []).forEach(function (r, i) {
     if (!r.materialId) return;
     const m = mats[r.materialId];
-    if (!m) throw new Error('Recipe line ' + (i + 1) + ': material nahi mila.');
+    if (!m) throw new Error('Recipe line ' + (i + 1) + ': material not found.');
     const q = num_(r.qty);
-    if (q <= 0) throw new Error('Recipe line ' + (i + 1) + ' (' + m.Material_Name + '): quantity 0 se zyada ho.');
+    if (q <= 0) throw new Error('Recipe line ' + (i + 1) + ' (' + m.Material_Name + '): quantity must be more than 0.');
     const unit = up_(r.unit) || up_(m.Unit);
-    if (!compatible_(units, unit, m.Unit)) throw new Error(m.Material_Name + ': ' + unit + ' ko ' + m.Unit + ' mein convert nahi kar sakte.');
+    if (!compatible_(units, unit, m.Unit)) throw new Error(m.Material_Name + ': ' + unit + ' cannot be converted to ' + m.Unit + '.');
     const k = r.materialId + '|' + unit;
     if (merged[k]) merged[k].qty += q;
     else { merged[k] = { materialId: r.materialId, qty: q, unit: unit }; out.push(merged[k]); }
@@ -717,17 +724,17 @@ function cleanRecipe_(lines, units, mats) {
 /** p = { id?, name, category, price, active, recipe:[{materialId, qty, unit}] } */
 function saveMenuItem_(p, ctx) {
   const name = str_(p.name), price = num_(p.price);
-  if (!name) throw new Error('Item ka naam likhein.');
-  if (price <= 0) throw new Error('Selling price 0 se zyada ho.');
+  if (!name) throw new Error('Enter the item name.');
+  if (price <= 0) throw new Error('Selling price must be more than 0.');
   const units = units_(), mats = keyBy_(read_('Materials'), 'Material_ID');
   const recipe = cleanRecipe_(p.recipe, units, mats);
   const items = read_('Menu_Items');
-  if (items.some(function (m) { return m.Item_ID !== p.id && low_(m.Item_Name) === low_(name); })) throw new Error('Is naam ka item pehle se hai.');
+  if (items.some(function (m) { return m.Item_ID !== p.id && low_(m.Item_Name) === low_(name); })) throw new Error('An item with this name already exists.');
   const rec = { Item_Name: name, Category: str_(p.category) || 'General', Selling_Price: price, Active: p.active === false ? 'No' : 'Yes' };
   let id = p.id;
   if (id) {
     const it = items.find(function (m) { return m.Item_ID === id; });
-    if (!it) throw new Error('Item nahi mila.');
+    if (!it) throw new Error('Item not found.');
     update_('Menu_Items', it._row, rec);
     const old = read_('Recipes').filter(function (r) { return r.Item_ID === id; }).map(function (r) { return r._row; });
     if (old.length) deleteRows_('Recipes', old);
@@ -740,12 +747,12 @@ function saveMenuItem_(p, ctx) {
 }
 function deleteMenuItem_(p, ctx) {
   const it = read_('Menu_Items').find(function (m) { return m.Item_ID === p.id; });
-  if (!it) throw new Error('Item nahi mila.');
+  if (!it) throw new Error('Item not found.');
   const d = read_('Deal_Items').find(function (x) { return x.Item_ID === p.id; });
-  if (d) throw new Error('Yeh item ek deal mein hai. Pehle deal se hatayein, ya item ko Inactive kar dein.');
+  if (d) throw new Error('This item is part of a deal. Remove it from the deal first, or make the item Inactive.');
   if (read_('Order_Details').some(function (x) { return x.Type === 'Item' && x.Ref_ID === p.id; })) {
     update_('Menu_Items', it._row, { Active: 'No' });       // keep history, just hide it
-    return { boot: boot_(ctx), note: 'Is item ki sales history hai, is liye Inactive kar diya gaya.' };
+    return { boot: boot_(ctx), note: 'This item has sales history, so it was made Inactive instead of deleted.' };
   }
   deleteRows_('Menu_Items', [it._row]);
   const old = read_('Recipes').filter(function (r) { return r.Item_ID === p.id; }).map(function (r) { return r._row; });
@@ -755,23 +762,23 @@ function deleteMenuItem_(p, ctx) {
 /** p = { id?, name, price, active, items:[{itemId, qty}] } */
 function saveDeal_(p, ctx) {
   const name = str_(p.name), price = num_(p.price);
-  if (!name || price <= 0) throw new Error('Deal ka naam aur price (0 se zyada) zaroori hai.');
+  if (!name || price <= 0) throw new Error('Deal name and a price above 0 are required.');
   const menu = keyBy_(read_('Menu_Items'), 'Item_ID');
   const merged = {};
   (p.items || []).forEach(function (i) {
     if (!i.itemId) return;
-    if (!menu[i.itemId]) throw new Error('Deal mein ghalat item.');
-    if (num_(i.qty) <= 0) throw new Error('Deal item ki quantity 0 se zyada ho.');
+    if (!menu[i.itemId]) throw new Error('Invalid item in deal.');
+    if (num_(i.qty) <= 0) throw new Error('Deal item quantity must be more than 0.');
     merged[i.itemId] = (merged[i.itemId] || 0) + num_(i.qty);
   });
-  if (!Object.keys(merged).length) throw new Error('Deal mein kam az kam ek item add karein.');
+  if (!Object.keys(merged).length) throw new Error('Add at least one item to the deal.');
   const deals = read_('Deals');
-  if (deals.some(function (d) { return d.Deal_ID !== p.id && low_(d.Deal_Name) === low_(name); })) throw new Error('Is naam ki deal pehle se hai.');
+  if (deals.some(function (d) { return d.Deal_ID !== p.id && low_(d.Deal_Name) === low_(name); })) throw new Error('A deal with this name already exists.');
   const rec = { Deal_Name: name, Selling_Price: price, Active: p.active === false ? 'No' : 'Yes' };
   let id = p.id;
   if (id) {
     const d = deals.find(function (x) { return x.Deal_ID === id; });
-    if (!d) throw new Error('Deal nahi mili.');
+    if (!d) throw new Error('Deal not found.');
     update_('Deals', d._row, rec);
     const old = read_('Deal_Items').filter(function (x) { return x.Deal_ID === id; }).map(function (x) { return x._row; });
     if (old.length) deleteRows_('Deal_Items', old);
@@ -784,10 +791,10 @@ function saveDeal_(p, ctx) {
 }
 function deleteDeal_(p, ctx) {
   const d = read_('Deals').find(function (x) { return x.Deal_ID === p.id; });
-  if (!d) throw new Error('Deal nahi mili.');
+  if (!d) throw new Error('Deal not found.');
   if (read_('Order_Details').some(function (x) { return x.Type === 'Deal' && x.Ref_ID === p.id; })) {
     update_('Deals', d._row, { Active: 'No' });
-    return { boot: boot_(ctx), note: 'Is deal ki sales history hai, is liye Inactive kar di gayi.' };
+    return { boot: boot_(ctx), note: 'This deal has sales history, so it was made Inactive instead of deleted.' };
   }
   deleteRows_('Deals', [d._row]);
   const old = read_('Deal_Items').filter(function (x) { return x.Deal_ID === p.id; }).map(function (x) { return x._row; });
@@ -809,7 +816,7 @@ function shortages_(M, use, branchId, reserved) {
   Object.keys(use).forEach(function (mid) {
     const have = r4_((stock[mid] ? stock[mid].qty : 0) - ((reserved && reserved[mid]) || 0));
     const need = r4_(use[mid]);
-    if (need > have + EPS) out.push('• ' + M.mats[mid].name + ': ' + need + ' ' + M.mats[mid].unit + ' chahiye, ' + Math.max(have, 0) + ' ' + M.mats[mid].unit + ' mojood');
+    if (need > have + EPS) out.push('• ' + M.mats[mid].name + ': ' + need + ' ' + M.mats[mid].unit + ' needed, ' + Math.max(have, 0) + ' ' + M.mats[mid].unit + ' available');
   });
   return out;
 }
@@ -827,14 +834,14 @@ function reserved_(M, branchId, exceptOrder) {
  */
 function createOrder_(p, ctx) {
   const bid = needBranch_(ctx);
-  if (!p.lines || !p.lines.length) throw new Error('Cart khali hai.');
+  if (!p.lines || !p.lines.length) throw new Error('Cart is empty.');
   const M = salesModel_();
   const orderId = genId_('ORD'), details = [], use = {};
   let sub = 0;
   p.lines.forEach(function (l) {
     const qty = num_(l.qty), type = l.type === 'Deal' ? 'Deal' : 'Item';
     const src = type === 'Deal' ? M.deals[l.id] : M.menu[l.id];
-    if (!src || qty <= 0 || !yes_(src.Active)) throw new Error('Order mein ghalat ya inactive item hai. Page refresh karein.');
+    if (!src || qty <= 0 || !yes_(src.Active)) throw new Error('The order has an invalid or inactive item. Please refresh.');
     const price = num_(src.Selling_Price), s = r2_(price * qty);
     sub += s;
     lineUsage_(M, type, l.id, qty, use);
@@ -842,7 +849,7 @@ function createOrder_(p, ctx) {
       Name: type === 'Deal' ? str_(src.Deal_Name) : str_(src.Item_Name), Qty: qty, Price: price, Subtotal: s, Cost: '' });
   });
   const short = shortages_(M, use, bid, reserved_(M, bid, ''));
-  if (short.length) throw new Error('Stock kam hai, order nahi ban sakta:\n' + short.join('\n') + '\n(Pending orders ka stock bhi hisab mein hai.)');
+  if (short.length) throw new Error('Not enough stock for this order:\n' + short.join('\n') + '\n(Stock needed by pending orders is reserved.)');
 
   const brs = read_('Branches'), br = brs.find(function (b) { return b.Branch_ID === bid; });
   const n = Math.max(num_(br.Next_Order_No), 1001);
@@ -855,7 +862,7 @@ function createOrder_(p, ctx) {
     Cashier: '', Paid_At: '', Note: str_(p.note) }]);
   append_('Order_Details', details);
   if (p.payNow) {
-    if (!can_(ctx.user, 'cashier')) throw new Error('Payment lene ki ijazat nahi.');
+    if (!can_(ctx.user, 'cashier')) throw new Error('You do not have permission to take payments.');
     const r = payOrder_({ orderId: orderId, discount: p.discount, discType: p.discType, payMethod: p.payMethod, paidAmount: p.paidAmount }, ctx);
     r.orderNo = orderNo;
     return r;
@@ -866,15 +873,15 @@ function createOrder_(p, ctx) {
 /** p = { orderId, discount, discType ('%'|'Rs'), payMethod, paidAmount } */
 function payOrder_(p, ctx) {
   const order = read_('Orders').find(function (o) { return o.Order_ID === p.orderId; });
-  if (!order) throw new Error('Order nahi mila.');
-  if (order.Status !== 'Pending') throw new Error('Yeh order pehle hi ' + order.Status + ' hai.');
-  if (ctx.user.Role !== 'Admin' && str_(ctx.user.Branch_ID) && order.Branch_ID !== str_(ctx.user.Branch_ID)) throw new Error('Yeh order aap ki branch ka nahi.');
+  if (!order) throw new Error('Order not found.');
+  if (order.Status !== 'Pending') throw new Error('This order is already ' + order.Status + '.');
+  if (ctx.user.Role !== 'Admin' && str_(ctx.user.Branch_ID) && order.Branch_ID !== str_(ctx.user.Branch_ID)) throw new Error('This order belongs to another branch.');
   const method = str_(p.payMethod) || 'Cash';
   const details = read_('Order_Details').filter(function (d) { return d.Order_ID === order.Order_ID; });
   const M = salesModel_();
   const pr = pricing_(num_(order.Subtotal), p.discount, p.discType, settings_().Tax_Percent);
   const paid = p.paidAmount === '' || p.paidAmount == null ? pr.total : r2_(num_(p.paidAmount));
-  if (method !== 'Credit' && paid + EPS < pr.total) throw new Error('Received amount total (' + pr.total + ') se kam hai.');
+  if (method !== 'Credit' && paid + EPS < pr.total) throw new Error('Received amount is less than the total (' + pr.total + ').');
 
   // deduct stock line by line so each line gets its own cost
   const bk = book_(ctx.user), date = now_();
@@ -898,15 +905,15 @@ function payOrder_(p, ctx) {
 }
 function cancelOrder_(p, ctx) {
   const o = read_('Orders').find(function (x) { return x.Order_ID === p.orderId; });
-  if (!o || o.Status !== 'Pending') throw new Error('Sirf pending order cancel ho sakta hai.');
+  if (!o || o.Status !== 'Pending') throw new Error('Only pending orders can be cancelled.');
   update_('Orders', o._row, { Status: 'Cancelled', Cashier: str_(ctx.user.Username), Note: str_(o.Note) + (p.reason ? ' [Cancel: ' + str_(p.reason) + ']' : '') });
   return { boot: boot_(ctx) };
 }
 /** Void a PAID order: stock comes back, sale is removed from reports. */
 function voidOrder_(p, ctx) {
   const o = read_('Orders').find(function (x) { return x.Order_ID === p.orderId; });
-  if (!o || o.Status !== 'Paid') throw new Error('Sirf paid order void ho sakta hai.');
-  if (!str_(p.reason)) throw new Error('Void ki wajah likhein.');
+  if (!o || o.Status !== 'Paid') throw new Error('Only paid orders can be voided.');
+  if (!str_(p.reason)) throw new Error('Enter a reason for the void.');
   const moves = read_('Stock_Moves').filter(function (m) { return m.Ref_ID === o.Order_ID && m.Type === 'SALE'; });
   const bk = book_(ctx.user);
   moves.forEach(function (m) { bk.unmove(m); });
@@ -971,16 +978,16 @@ function getBills_(p, ctx) {
 function saveBill_(p, ctx) {
   const bid = needBranch_(ctx);
   const vendors = keyBy_(read_('Vendors'), 'Vendor_ID');
-  if (!vendors[p.vendorId]) throw new Error('Vendor select karein.');
-  if (!isDate_(p.date)) throw new Error('Bill ki date select karein.');
-  if (!p.lines || !p.lines.length) throw new Error('Bill mein kam az kam ek item add karein.');
+  if (!vendors[p.vendorId]) throw new Error('Select a vendor.');
+  if (!isDate_(p.date)) throw new Error('Select the bill date.');
+  if (!p.lines || !p.lines.length) throw new Error('Add at least one line to the bill.');
   const billNo = str_(p.billNo);
   const bills = read_('Purchase_Bills');
   const editing = p.id ? bills.find(function (b) { return b.Bill_ID === p.id; }) : null;
-  if (p.id && !editing) throw new Error('Bill nahi mila.');
-  if (editing && editing.Branch_ID !== bid) throw new Error('Yeh bill doosri branch ka hai. Upar se woh branch select karein.');
+  if (p.id && !editing) throw new Error('Bill not found.');
+  if (editing && editing.Branch_ID !== bid) throw new Error('This bill belongs to another branch. Select that branch at the top.');
   if (billNo && bills.some(function (b) { return b.Bill_ID !== p.id && up_(b.Bill_No) === up_(billNo) && b.Vendor_ID === p.vendorId; }))
-    throw new Error('Is vendor ka bill # ' + billNo + ' pehle se save hai.');
+    throw new Error('Bill # ' + billNo + ' of this vendor is already saved.');
 
   const units = units_(), mats = keyBy_(read_('Materials'), 'Material_ID');
   const bk = book_(ctx.user);
@@ -995,22 +1002,22 @@ function saveBill_(p, ctx) {
   let total = 0;
   p.lines.forEach(function (l, i) {
     const m = mats[l.materialId], n = 'Line ' + (i + 1);
-    if (!m) throw new Error(n + ': material select karein.');
+    if (!m) throw new Error(n + ': select a material.');
     const qty = num_(l.qty), amount = num_(l.amount);
-    if (qty <= 0) throw new Error(n + ' (' + m.Material_Name + '): quantity 0 se zyada ho.');
-    if (amount < 0) throw new Error(n + ' (' + m.Material_Name + '): amount manfi nahi ho sakta.');
+    if (qty <= 0) throw new Error(n + ' (' + m.Material_Name + '): quantity must be more than 0.');
+    if (amount < 0) throw new Error(n + ' (' + m.Material_Name + '): amount cannot be negative.');
     const unit = up_(l.unit) || up_(m.Unit);
     let f;
     try { f = unitFactor_(units, unit, m.Unit); } catch (e) { throw new Error(n + ' (' + m.Material_Name + '): ' + e.message); }
     const qs = r4_(qty * f);
-    if (qs <= 0) throw new Error(n + ': quantity bohat kam hai.');
+    if (qs <= 0) throw new Error(n + ': quantity is too small.');
     const rate = r6_(amount / qs);
     bk.move({ branch: bid, mat: l.materialId, qty: qs, rate: rate, type: 'PURCHASE', ref: billId, note: (billNo ? 'Bill ' + billNo + ' ' : '') + str_(vendors[p.vendorId].Vendor_Name), date: date });
     total += amount;
     newLines.push({ Line_ID: genId_('PL'), Bill_ID: billId, Material_ID: l.materialId, Qty: qty, Unit: unit, Qty_Stock: qs, Rate: rate, Amount: r2_(amount) });
   });
   const paidNow = r2_(num_(p.paidNow));
-  if (!editing && paidNow > total + EPS) throw new Error('Paid amount bill total se zyada hai.');
+  if (!editing && paidNow > total + EPS) throw new Error('Paid amount is more than the bill total.');
   bk.commit();   // throws (and nothing is written) when stock would go negative
 
   if (oldMoves.length) deleteRows_('Stock_Moves', oldMoves.map(function (m) { return m._row; }));
@@ -1030,8 +1037,8 @@ function saveBill_(p, ctx) {
 }
 function deleteBill_(p, ctx) {
   const b = read_('Purchase_Bills').find(function (x) { return x.Bill_ID === p.id; });
-  if (!b) throw new Error('Bill nahi mila.');
-  if (ctx.user.Role !== 'Admin' && str_(ctx.user.Branch_ID) && b.Branch_ID !== str_(ctx.user.Branch_ID)) throw new Error('Yeh bill aap ki branch ka nahi.');
+  if (!b) throw new Error('Bill not found.');
+  if (ctx.user.Role !== 'Admin' && str_(ctx.user.Branch_ID) && b.Branch_ID !== str_(ctx.user.Branch_ID)) throw new Error('This bill belongs to another branch.');
   const moves = read_('Stock_Moves').filter(function (m) { return m.Ref_ID === p.id && m.Type === 'PURCHASE'; });
   const bk = book_(ctx.user);
   moves.forEach(function (m) { bk.unmove(m); });
@@ -1058,24 +1065,24 @@ function vendorsWithBalance_() {
 }
 function saveVendor_(p) {
   const name = str_(p.name);
-  if (!name) throw new Error('Vendor ka naam likhein.');
+  if (!name) throw new Error('Enter the vendor name.');
   const all = read_('Vendors');
-  if (all.some(function (v) { return v.Vendor_ID !== p.id && low_(v.Vendor_Name) === low_(name); })) throw new Error('Is naam ka vendor pehle se hai.');
+  if (all.some(function (v) { return v.Vendor_ID !== p.id && low_(v.Vendor_Name) === low_(name); })) throw new Error('A vendor with this name already exists.');
   const rec = { Vendor_Name: name, Phone: str_(p.phone), Address: str_(p.address), Opening_Balance: r2_(num_(p.opening)),
     Active: p.active === false ? 'No' : 'Yes', Note: str_(p.note) };
   let id = p.id;
   if (id) {
     const v = all.find(function (x) { return x.Vendor_ID === id; });
-    if (!v) throw new Error('Vendor nahi mila.');
+    if (!v) throw new Error('Vendor not found.');
     update_('Vendors', v._row, rec);
   } else { id = genId_('VEN'); append_('Vendors', [Object.assign({ Vendor_ID: id }, rec)]); }
   return { id: id, vendors: vendorsWithBalance_() };
 }
 function deleteVendor_(p) {
   const v = read_('Vendors').find(function (x) { return x.Vendor_ID === p.id; });
-  if (!v) throw new Error('Vendor nahi mila.');
+  if (!v) throw new Error('Vendor not found.');
   if (read_('Purchase_Bills').some(function (b) { return b.Vendor_ID === p.id; }) || read_('Vendor_Payments').some(function (x) { return x.Vendor_ID === p.id; }))
-    throw new Error('Is vendor ke bills/payments hain. Delete ki jagah Inactive kar dein.');
+    throw new Error('This vendor has bills or payments. Make it Inactive instead of deleting.');
   deleteRows_('Vendors', [v._row]);
   return { vendors: vendorsWithBalance_() };
 }
@@ -1085,7 +1092,7 @@ function deleteVendor_(p) {
  */
 function getLedger_(p) {
   const v = read_('Vendors').find(function (x) { return x.Vendor_ID === p.vendorId; });
-  if (!v) throw new Error('Vendor select karein.');
+  if (!v) throw new Error('Select a vendor.');
   const from = isDate_(p.from) ? p.from : '0000-00-00', to = isDate_(p.to) ? p.to : '9999-12-31';
   const br = keyBy_(read_('Branches'), 'Branch_ID');
   const rows = [];
@@ -1117,14 +1124,14 @@ function getLedger_(p) {
 /** p = { id?, vendorId, date, amount, method, reference, note } */
 function savePayment_(p, ctx) {
   const bid = ctx.branchId === 'ALL' ? (str_(ctx.user.Branch_ID) || read_('Branches')[0].Branch_ID) : ctx.branchId;
-  if (!read_('Vendors').some(function (v) { return v.Vendor_ID === p.vendorId; })) throw new Error('Vendor select karein.');
-  if (!isDate_(p.date)) throw new Error('Date select karein.');
+  if (!read_('Vendors').some(function (v) { return v.Vendor_ID === p.vendorId; })) throw new Error('Select a vendor.');
+  if (!isDate_(p.date)) throw new Error('Select a date.');
   const amt = r2_(num_(p.amount));
-  if (amt <= 0) throw new Error('Amount 0 se zyada ho.');
+  if (amt <= 0) throw new Error('Amount must be more than 0.');
   const rec = { Vendor_ID: p.vendorId, Pay_Date: p.date, Amount: amt, Method: str_(p.method) || 'Cash', Reference: str_(p.reference), Note: str_(p.note) };
   if (p.id) {
     const x = read_('Vendor_Payments').find(function (y) { return y.Payment_ID === p.id; });
-    if (!x) throw new Error('Payment nahi mili.');
+    if (!x) throw new Error('Payment not found.');
     update_('Vendor_Payments', x._row, rec);
   } else {
     append_('Vendor_Payments', [Object.assign({ Payment_ID: genId_('PAY'), Branch_ID: bid, Bill_ID: '', Created_By: str_(ctx.user.Username), Created_At: now_() }, rec)]);
@@ -1133,7 +1140,7 @@ function savePayment_(p, ctx) {
 }
 function deletePayment_(p) {
   const x = read_('Vendor_Payments').find(function (y) { return y.Payment_ID === p.id; });
-  if (!x) throw new Error('Payment nahi mili.');
+  if (!x) throw new Error('Payment not found.');
   deleteRows_('Vendor_Payments', [x._row]);
   return { vendors: vendorsWithBalance_() };
 }
@@ -1153,21 +1160,21 @@ function getPayments_(p, ctx) {
 /* ================================ EXPENSES ================================= */
 function saveExpense_(p, ctx) {
   const bid = needBranch_(ctx);
-  if (!isDate_(p.date)) throw new Error('Date select karein.');
+  if (!isDate_(p.date)) throw new Error('Select a date.');
   const amt = r2_(num_(p.amount));
-  if (amt <= 0) throw new Error('Amount 0 se zyada ho.');
-  if (!str_(p.category)) throw new Error('Category select karein.');
+  if (amt <= 0) throw new Error('Amount must be more than 0.');
+  if (!str_(p.category)) throw new Error('Select a category.');
   const rec = { Exp_Date: p.date, Category: str_(p.category), Amount: amt, Method: str_(p.method) || 'Cash', Paid_To: str_(p.paidTo), Note: str_(p.note) };
   if (p.id) {
     const x = read_('Expenses').find(function (y) { return y.Expense_ID === p.id; });
-    if (!x) throw new Error('Expense nahi mila.');
+    if (!x) throw new Error('Expense not found.');
     update_('Expenses', x._row, rec);
   } else append_('Expenses', [Object.assign({ Expense_ID: genId_('EXP'), Branch_ID: bid, Created_By: str_(ctx.user.Username), Created_At: now_() }, rec)]);
   return { ok: true };
 }
 function deleteExpense_(p) {
   const x = read_('Expenses').find(function (y) { return y.Expense_ID === p.id; });
-  if (!x) throw new Error('Expense nahi mila.');
+  if (!x) throw new Error('Expense not found.');
   deleteRows_('Expenses', [x._row]);
   return { ok: true };
 }
@@ -1186,8 +1193,8 @@ function getExpenses_(p, ctx) {
 /* ================================= REPORTS ================================= */
 /** p = { from, to }  ->  sales / profit summary for the selected branch (or ALL) */
 function getReport_(p, ctx) {
-  if (!isDate_(p.from) || !isDate_(p.to)) throw new Error('Dates select karein.');
-  if (p.from > p.to) throw new Error('Start date end date se pehle ho.');
+  if (!isDate_(p.from) || !isDate_(p.to)) throw new Error('Select the dates.');
+  if (p.from > p.to) throw new Error('Start date must be before the end date.');
   const from = p.from + ' 00:00:00', to = p.to + ' 23:59:59', bid = ctx.branchId;
   const inBr = function (b) { return bid === 'ALL' || b === bid; };
   const orders = read_('Orders').filter(function (o) { return inBr(o.Branch_ID) && o.Date >= from && o.Date <= to; });
@@ -1227,7 +1234,9 @@ function getReport_(p, ctx) {
   const rr = function (o) { Object.keys(o).forEach(function (k) { if (typeof o[k] === 'number') o[k] = r2_(o[k]); }); return o; };
   return {
     sales: r2_(sales), grossSales: r2_(gross), discount: r2_(disc), tax: r2_(tax), cost: r2_(cost),
-    grossProfit: r2_(sales - tax - cost), expenses: r2_(expTotal), wastage: r2_(wastage),
+    netSalesExTax: r2_(sales - tax),
+    grossProfit: r2_(sales - tax - cost),
+    grossMargin: sales - tax > 0 ? Math.round((sales - tax - cost) / (sales - tax) * 1000) / 10 : 0, expenses: r2_(expTotal), wastage: r2_(wastage),
     netProfit: r2_(sales - tax - cost - expTotal - wastage),
     orders: orders.length, paidOrders: paid.length,
     cancelled: orders.filter(function (o) { return o.Status === 'Cancelled'; }).length,
@@ -1244,7 +1253,7 @@ function getReport_(p, ctx) {
 }
 /** Stock report from the movement ledger: opening, in, out, closing for each material. p = { from, to } */
 function getStockReport_(p, ctx) {
-  if (!isDate_(p.from) || !isDate_(p.to)) throw new Error('Dates select karein.');
+  if (!isDate_(p.from) || !isDate_(p.to)) throw new Error('Select the dates.');
   const from = p.from + ' 00:00:00', to = p.to + ' 23:59:59', bid = ctx.branchId;
   const R = {};
   read_('Stock_Moves').forEach(function (m) {
@@ -1271,41 +1280,125 @@ function getStockReport_(p, ctx) {
   }).sort(function (a, b) { return a.name.localeCompare(b.name); });
 }
 
+/* ============================ BALANCE SHEET ================================ */
+/*
+ * Company-wide balance sheet (all branches) as on a date.
+ *  Cash / Bank   = opening balance + capital - drawings + sales received - vendor payments - expenses
+ *                  (method "Cash" goes to Cash; Card, Online, Bank Transfer, Cheque ... go to Bank; "Credit" sales are receivable)
+ *  Inventory     = value of all stock movements up to the date (weighted average cost)
+ *  Payables      = vendor opening balances + purchase bills - vendor payments
+ *  Tax payable   = tax collected on sales
+ *  Equity        = opening balances (cash + bank + opening stock - vendor opening balances) + capital - drawings + profit to date
+ */
+function isCash_(m) { return low_(m || 'Cash') === 'cash'; }
+function getBalanceSheet_(p) {
+  const asOf = isDate_(p.asOf) ? p.asOf : today_(), end = asOf + ' 23:59:59', set = settings_();
+  const oc = num_(set.Opening_Cash), ob = num_(set.Opening_Bank);
+  let cashIn = 0, bankIn = 0, receivable = 0, tax = 0, sales = 0;
+  read_('Orders').forEach(function (o) {
+    if (o.Status !== 'Paid' || dateOnly_(o.Paid_At || o.Date) > asOf) return;
+    const t = num_(o.Total);
+    sales += t; tax += num_(o.Tax);
+    if (low_(o.Pay_Method) === 'credit') receivable += t; else if (isCash_(o.Pay_Method)) cashIn += t; else bankIn += t;
+  });
+  let vpCash = 0, vpBank = 0;
+  read_('Vendor_Payments').forEach(function (x) { if (dateOnly_(x.Pay_Date) > asOf) return; if (isCash_(x.Method)) vpCash += num_(x.Amount); else vpBank += num_(x.Amount); });
+  let exCash = 0, exBank = 0, expenses = 0;
+  read_('Expenses').forEach(function (x) { if (dateOnly_(x.Exp_Date) > asOf) return; expenses += num_(x.Amount); if (isCash_(x.Method)) exCash += num_(x.Amount); else exBank += num_(x.Amount); });
+  let capital = 0, drawings = 0, capCash = 0, capBank = 0;
+  read_('Capital_Entries').forEach(function (x) {
+    if (dateOnly_(x.Entry_Date) > asOf) return;
+    const a = num_(x.Amount), sign = x.Type === 'Drawing' ? -1 : 1;
+    if (sign > 0) capital += a; else drawings += a;
+    if (isCash_(x.Method)) capCash += sign * a; else capBank += sign * a;
+  });
+  let inventory = 0, openingStock = 0, cogs = 0, loss = 0;
+  read_('Stock_Moves').forEach(function (m) {
+    if (m.Date > end) return;
+    const v = num_(m.Value);
+    inventory += v;
+    if (m.Type === 'OPENING') openingStock += v;
+    else if (m.Type === 'SALE') cogs -= v;
+    else if (m.Type === 'WASTAGE' || m.Type === 'COUNT') loss -= v;
+  });
+  let vendorOpening = 0, bills = 0;
+  read_('Vendors').forEach(function (v) { vendorOpening += num_(v.Opening_Balance); });
+  read_('Purchase_Bills').forEach(function (b) { if (dateOnly_(b.Bill_Date) <= asOf) bills += num_(b.Total); });
+  const cash = oc + capCash + cashIn - vpCash - exCash, bank = ob + capBank + bankIn - vpBank - exBank;
+  const payables = vendorOpening + bills - vpCash - vpBank;
+  const profit = sales - tax - cogs - expenses - loss;
+  const openingEquity = oc + ob + openingStock - vendorOpening;
+  const assets = cash + bank + receivable + inventory, liab = payables + tax;
+  const rounding = r2_(assets - liab - (openingEquity + capital - drawings + profit));
+  const out = {
+    asOf: asOf,
+    assets: [['Cash in hand', cash], ['Bank / card / online', bank], ['Customer receivable (credit sales)', receivable], ['Inventory (raw material at weighted average cost)', inventory]],
+    liabilities: [['Vendor payables', payables], ['Tax payable', tax]],
+    equity: [['Opening balance equity', openingEquity], ['Owner capital added', capital], ['Owner drawings', -drawings], ['Retained profit to date', profit]].concat(Math.abs(rounding) >= 0.01 ? [['Rounding (purchase rates)', rounding]] : []),
+    profit: { sales: r2_(sales - tax), cogs: r2_(cogs), expenses: r2_(expenses), loss: r2_(loss), net: r2_(profit) }
+  };
+  ['assets', 'liabilities', 'equity'].forEach(function (k) { out[k] = out[k].map(function (r) { return { name: r[0], amount: r2_(r[1]) }; }); });
+  out.totalAssets = r2_(assets); out.totalLiabilities = r2_(liab);
+  out.totalEquity = r2_(out.equity.reduce(function (s, r) { return s + r.amount; }, 0));
+  return out;
+}
+function getCapital_() {
+  return read_('Capital_Entries').map(function (x) {
+    return { id: x.Entry_ID, date: dateOnly_(x.Entry_Date), type: x.Type, amount: num_(x.Amount), method: str_(x.Method), note: str_(x.Note), by: str_(x.Created_By) };
+  }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+}
+/** p = { type: 'Capital'|'Drawing', date, amount, method, note } */
+function saveCapital_(p, ctx) {
+  if (['Capital', 'Drawing'].indexOf(p.type) === -1) throw new Error('Select Capital or Drawing.');
+  if (!isDate_(p.date)) throw new Error('Select a date.');
+  const amt = r2_(num_(p.amount));
+  if (amt <= 0) throw new Error('Amount must be more than 0.');
+  append_('Capital_Entries', [{ Entry_ID: genId_('CAP'), Entry_Date: p.date, Type: p.type, Amount: amt, Method: str_(p.method) || 'Cash', Note: str_(p.note),
+    Created_By: str_(ctx.user.Username), Created_At: now_() }]);
+  return { list: getCapital_() };
+}
+function deleteCapital_(p) {
+  const x = read_('Capital_Entries').find(function (y) { return y.Entry_ID === p.id; });
+  if (!x) throw new Error('Entry not found.');
+  deleteRows_('Capital_Entries', [x._row]);
+  return { list: getCapital_() };
+}
+
 /* ============================ ADMIN: SETTINGS ============================== */
 function saveBranch_(p, ctx) {
   const name = str_(p.name), code = up_(p.code).replace(/[^A-Z0-9]/g, '');
-  if (!name || !code) throw new Error('Branch ka naam aur code (misal: MAIN, DHA) likhein.');
+  if (!name || !code) throw new Error('Enter branch name and code (example: MAIN, DHA).');
   const all = read_('Branches');
-  if (all.some(function (b) { return b.Branch_ID !== p.id && up_(b.Branch_Code) === code; })) throw new Error('Yeh branch code pehle se hai.');
+  if (all.some(function (b) { return b.Branch_ID !== p.id && up_(b.Branch_Code) === code; })) throw new Error('This branch code already exists.');
   const rec = { Branch_Code: code, Branch_Name: name, Address: str_(p.address), Phone: str_(p.phone), Active: p.active === false ? 'No' : 'Yes' };
   if (p.id) {
     const b = all.find(function (x) { return x.Branch_ID === p.id; });
-    if (!b) throw new Error('Branch nahi mili.');
-    if (p.active === false && all.filter(function (x) { return yes_(x.Active); }).length <= 1 && yes_(b.Active)) throw new Error('Kam az kam ek branch active honi chahiye.');
+    if (!b) throw new Error('Branch not found.');
+    if (p.active === false && all.filter(function (x) { return yes_(x.Active); }).length <= 1 && yes_(b.Active)) throw new Error('At least one branch must stay active.');
     update_('Branches', b._row, rec);
   } else append_('Branches', [Object.assign({ Branch_ID: genId_('BR'), Next_Order_No: 1001 }, rec)]);
   return { boot: boot_(ctx) };
 }
 function saveUser_(p, ctx) {
   const username = str_(p.username);
-  if (!username) throw new Error('Username likhein.');
-  if (ROLES.indexOf(p.role) === -1) throw new Error('Role select karein.');
+  if (!username) throw new Error('Enter a username.');
+  if (ROLES.indexOf(p.role) === -1) throw new Error('Select a role.');
   const all = read_('Users');
-  if (all.some(function (u) { return u.User_ID !== p.id && low_(u.Username) === low_(username); })) throw new Error('Yeh username pehle se hai.');
-  if (p.userBranch && !read_('Branches').some(function (b) { return b.Branch_ID === p.userBranch; })) throw new Error('Branch nahi mili.');
-  if (p.role !== 'Admin' && p.role !== 'Manager' && !p.userBranch) throw new Error(p.role + ' ke liye branch select karein.');
+  if (all.some(function (u) { return u.User_ID !== p.id && low_(u.Username) === low_(username); })) throw new Error('This username already exists.');
+  if (p.userBranch && !read_('Branches').some(function (b) { return b.Branch_ID === p.userBranch; })) throw new Error('Branch not found.');
+  if (p.role !== 'Admin' && p.role !== 'Manager' && !p.userBranch) throw new Error(p.role + ' must be assigned to a branch.');
   const rec = { Username: username, Full_Name: str_(p.name), Role: p.role, Branch_ID: str_(p.userBranch), Active: p.active === false ? 'No' : 'Yes' };
   if (str_(p.password)) {
-    if (str_(p.password).length < 4) throw new Error('Password kam az kam 4 characters ka ho.');
+    if (str_(p.password).length < 4) throw new Error('Password must be at least 4 characters.');
     rec.Password_Hash = hash_(str_(p.password));
   }
   if (p.id) {
     const u = all.find(function (x) { return x.User_ID === p.id; });
-    if (!u) throw new Error('User nahi mila.');
-    if (u.User_ID === ctx.user.User_ID && (p.role !== 'Admin' || p.active === false)) throw new Error('Aap apna Admin role / active status khud nahi badal sakte.');
+    if (!u) throw new Error('User not found.');
+    if (u.User_ID === ctx.user.User_ID && (p.role !== 'Admin' || p.active === false)) throw new Error('You cannot remove your own Admin role or deactivate yourself.');
     update_('Users', u._row, rec);
   } else {
-    if (!rec.Password_Hash) throw new Error('Naye user ka password likhein.');
+    if (!rec.Password_Hash) throw new Error('Enter a password for the new user.');
     append_('Users', [Object.assign({ User_ID: genId_('USR'), Created_At: now_() }, rec)]);
   }
   return { boot: boot_(ctx) };
@@ -1412,7 +1505,7 @@ function importLibrary_(p, ctx) {
   const newMats = [], newItems = [], newRec = [], skipped = [];
   LIB_ITEMS.forEach(function (x) {
     if (!wantI[x[0]]) return;
-    if (items[low_(x[0])]) { skipped.push(x[0] + ' (pehle se hai)'); return; }
+    if (items[low_(x[0])]) { skipped.push(x[0] + ' (already exists)'); return; }
     // make sure every material exists and units match
     const lines = [];
     for (let i = 0; i < x[3].length; i++) {
@@ -1423,7 +1516,7 @@ function importLibrary_(p, ctx) {
         mats[key] = { id: id, unit: lm.unit };
         newMats.push({ Material_ID: id, Material_Name: r[0], Category: lm.cat, Unit: lm.unit, Reorder_Level: '', Active: 'Yes' });
       }
-      if (!compatible_(units, r[2], mats[key].unit)) { skipped.push(x[0] + ' (' + r[0] + ' ka unit ' + mats[key].unit + ' hai)'); return; }
+      if (!compatible_(units, r[2], mats[key].unit)) { skipped.push(x[0] + ' (' + r[0] + ' has unit ' + mats[key].unit + ')'); return; }
       lines.push({ mid: mats[key].id, qty: r[1], unit: r[2] });
     }
     const id = genId_('ITM');
@@ -1436,9 +1529,9 @@ function importLibrary_(p, ctx) {
   const newDeals = [], newDI = [];
   LIB_DEALS.forEach(function (d) {
     if (!wantD[d[0]]) return;
-    if (dealsHave[low_(d[0])]) { skipped.push(d[0] + ' (pehle se hai)'); return; }
+    if (dealsHave[low_(d[0])]) { skipped.push(d[0] + ' (already exists)'); return; }
     const miss = d[2].filter(function (i) { return !items[low_(i[0])]; });
-    if (miss.length) { skipped.push(d[0] + ' (pehle yeh items import karein: ' + miss.map(function (i) { return i[0]; }).join(', ') + ')'); return; }
+    if (miss.length) { skipped.push(d[0] + ' (import these items first: ' + miss.map(function (i) { return i[0]; }).join(', ') + ')'); return; }
     const id = genId_('DL');
     newDeals.push({ Deal_ID: id, Deal_Name: d[0], Selling_Price: d[1], Active: 'Yes' });
     d[2].forEach(function (i) { newDI.push({ Deal_ID: id, Item_ID: items[low_(i[0])], Qty: i[1] }); });
@@ -1459,14 +1552,14 @@ function importLibrary_(p, ctx) {
 function importOld_(p, ctx) {
   const bid = needBranch_(ctx);
   let old;
-  try { old = SpreadsheetApp.openById(str_(p.spreadsheetId)); } catch (e) { throw new Error('Purani spreadsheet nahi khuli. ID check karein aur access dein.'); }
+  try { old = SpreadsheetApp.openById(str_(p.spreadsheetId)); } catch (e) { throw new Error('Could not open the old spreadsheet. Check the ID and your access.'); }
   function rd(name) {
     const s = old.getSheetByName(name);
     if (!s || s.getLastRow() < 2) return [];
     const v = s.getDataRange().getValues(), h = v[0].map(str_);
     return v.slice(1).map(function (r) { const o = {}; h.forEach(function (k, j) { o[k] = r[j]; }); return o; });
   }
-  if (read_('Materials').length || read_('Menu_Items').length) throw new Error('Import sirf khali (naye) system mein ho sakta hai.');
+  if (read_('Materials').length || read_('Menu_Items').length) throw new Error('Import only works on an empty (new) system.');
   const res = { units: 0, materials: 0, items: 0, deals: 0, users: 0, vendors: 0 };
   // units
   const have = {};

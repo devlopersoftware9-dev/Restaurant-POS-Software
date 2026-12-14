@@ -12,7 +12,7 @@ const L = ctx.__login('admin', 'admin123');
 const T = L.token;
 ok(L.boot.me.role === 'Admin', 'admin login');
 const BR = L.boot.branchId;
-expectErr(() => ctx.__login('admin', 'x'), /ghalat/);
+expectErr(() => ctx.__login('admin', 'x'), /Wrong username/);
 
 // --- library import
 const lib = api(T, 'getLibrary', {});
@@ -37,7 +37,7 @@ const bill = api(T, 'saveBill', { vendorId: V, billNo: 'A-1', date: '2026-12-01'
 B = bill.boot;
 ok(mat('Chicken Boneless').stock === 10000 && Math.abs(mat('Chicken Boneless').avg - 0.8) < 1e-9, 'KG converted to GRM, avg 0.8/GRM');
 ok(mat('Burger Bun').stock === 50 && mat('Burger Bun').avg === 20, 'bun stock');
-expectErr(() => api(T, 'saveBill', { vendorId: V, billNo: 'a-1', date: '2026-12-01', lines: billLines }), /pehle se/);
+expectErr(() => api(T, 'saveBill', { vendorId: V, billNo: 'a-1', date: '2026-12-01', lines: billLines }), /already saved/);
 const billTotal = billLines.reduce((s, l) => s + l.amount, 0);
 ok(B.vendors.find(v => v.id === V).balance === 2000 + billTotal - 5000, 'vendor balance after bill');
 ok(Math.abs(item('Zinger Burger').cost - (150 * 0.8 + 40 * 0.8 + 20 + 20 * 0.8 + 25 * 0.8 + 5 * 0.8 + 60 * 0.5 + 20)) < 0.01, 'recipe cost ' + item('Zinger Burger').cost);
@@ -48,7 +48,7 @@ const o1 = api(T, 'createOrder', { orderType: 'Dine-In', tableNo: '5', lines: [{
 ok(/^MAIN-1001$/.test(o1.orderNo) && o1.boot.pending.length === 1, 'order created ' + o1.orderNo);
 ok(o1.boot.materials.find(m => m.name === 'Chicken Boneless').stock === 10000, 'pending order does not deduct');
 const oid = o1.boot.pending[0].id;
-expectErr(() => api(T, 'payOrder', { orderId: oid, payMethod: 'Cash', paidAmount: 10 }), /kam/);
+expectErr(() => api(T, 'payOrder', { orderId: oid, payMethod: 'Cash', paidAmount: 10 }), /less than/);
 const pay = api(T, 'payOrder', { orderId: oid, discount: 10, discType: '%', payMethod: 'Cash', paidAmount: 1000 });
 B = pay.boot;
 ok(pay.receipt.total === 990 && pay.receipt.change === 10, 'discount 10% -> 990, change 10');
@@ -56,9 +56,9 @@ ok(mat('Chicken Boneless').stock === 9700 && mat('Burger Bun').stock === 48, 'st
 ok(Math.abs(pay.receipt.cost - 2 * item('Zinger Burger').cost) < 0.05, 'order cost recorded ' + pay.receipt.cost);
 
 // --- shortage blocks (buns 48 -> 49 zingers impossible); reservation of pending orders
-expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 49 }] }), /Stock kam/);
+expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 49 }] }), /Not enough stock/);
 const o2 = api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 40 }] });
-expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 10 }] }), /Pending/);
+expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 10 }] }), /pending/);
 api(T, 'cancelOrder', { orderId: o2.boot.pending[0].id });
 // a deal needs fries/drink materials that are not purchased -> blocked
 const meal = B.deals.find(d => d.name === 'Zinger Meal').id;
@@ -103,10 +103,10 @@ api(T, 'stockAdjust', { mode: 'WASTAGE', lines: [{ materialId: mat('Burger Bun')
 api(T, 'stockAdjust', { mode: 'COUNT', lines: [{ materialId: mat('Burger Bun').id, qty: 40 }] });
 B = api(T, 'boot', {});
 ok(mat('Burger Bun').stock === 40, 'wastage+count');
-expectErr(() => api(T, 'stockAdjust', { mode: 'WASTAGE', lines: [{ materialId: mat('Burger Bun').id, qty: 100 }] }), /Stock kam/);
+expectErr(() => api(T, 'stockAdjust', { mode: 'WASTAGE', lines: [{ materialId: mat('Burger Bun').id, qty: 100 }] }), /Not enough stock/);
 
 // --- bill delete blocked when stock already used; edit works
-expectErr(() => api(T, 'deleteBill', { id: bill.id }), /Stock kam/);
+expectErr(() => api(T, 'deleteBill', { id: bill.id }), /Not enough stock/);
 const bills = api(T, 'getBills', {});
 ok(bills.length === 1 && bills[0].paidWithBill === 5000, 'bill list');
 const ed = bills[0].lines.map(l => ({ materialId: l.materialId, qty: l.qty, unit: l.unit, amount: l.materialId === mat('Chicken Boneless').id ? 9000 : l.amount }));
@@ -138,11 +138,25 @@ ok(all.find(r => r.name === 'Chicken Boneless').closing === 9500, 'ALL branches 
 api(T, 'saveUser', { username: 'cash1', name: 'Ali', password: '1234', role: 'Cashier', userBranch: BR2 });
 const C = ctx.__login('cash1', '1234');
 ok(C.boot.branchId === BR2 && !C.boot.users && C.boot.perms.includes('cashier'), 'cashier boot fixed to branch');
-expectErr(() => api(C.token, 'saveMenuItem', { name: 'Hack', price: 1 }), /ijazat/);
-expectErr(() => api(C.token, 'getReport', { from: td, to: td }), /ijazat/);
+expectErr(() => api(C.token, 'saveMenuItem', { name: 'Hack', price: 1 }), /permission/);
+expectErr(() => api(C.token, 'getReport', { from: td, to: td }), /permission/);
 ok(api(C.token, 'boot', { branchId: BR }).branchId === BR2, 'cashier cannot switch branch');
 expectErr(() => api('bad-token', 'boot', {}), /SESSION_EXPIRED/);
 api(T, 'changePassword', { oldPassword: 'admin123', newPassword: 'newpass' });
 ok(!!ctx.__login('admin', 'newpass').token, 'password changed');
 
 console.log('ALL OK - ' + pass + ' checks passed');
+
+// --- balance sheet must balance
+api(T, 'saveSettings', { Opening_Cash: '50000', Opening_Bank: '20000' });
+api(T, 'saveCapital', { type: 'Capital', date: td, amount: 10000, method: 'Bank' });
+api(T, 'saveCapital', { type: 'Drawing', date: td, amount: 3000, method: 'Cash' });
+api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true, payMethod: 'Credit', paidAmount: 0 });
+const bs = api(T, 'getBalanceSheet', { asOf: td });
+const diff = bs.totalAssets - bs.totalLiabilities - bs.totalEquity;
+ok(Math.abs(diff) < 0.02, 'balance sheet balances ' + JSON.stringify([bs.totalAssets, bs.totalLiabilities, bs.totalEquity]));
+ok(bs.assets.find(a => a.name.startsWith('Customer receivable')).amount === 600, 'credit sale is receivable');
+ok(bs.liabilities[0].amount === api(T, 'boot', {}).vendors.find(v => v.id === V).balance, 'payables = vendor balance');
+const bsOld = api(T, 'getBalanceSheet', { asOf: '2026-11-30' });
+ok(bsOld.totalAssets === 70000 + 0 && Math.abs(bsOld.totalAssets - bsOld.totalLiabilities - bsOld.totalEquity) < 0.02, 'balance sheet before start ' + JSON.stringify([bsOld.totalAssets, bsOld.totalLiabilities, bsOld.totalEquity]));
+console.log('BS OK - ' + pass + ' checks');

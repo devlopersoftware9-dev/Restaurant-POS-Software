@@ -131,6 +131,7 @@
   #busy { position: fixed; top: 0; left: 0; height: 3px; background: var(--brand); z-index: 3001; width: 0; transition: width .3s; }
   .lib-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
   .lib-item.has { opacity: .55; }
+  .help { font-size: .92rem; } .help li { margin-bottom: 6px; } .help ol, .help ul { padding-left: 1.2rem; margin-bottom: 0; }
 
   /* ---------- print ---------- */
   #print { display: none; }
@@ -156,7 +157,7 @@
   <div class="box">
     <div class="logo"><i class="bi bi-shop"></i></div>
     <h4 class="text-center fw-bold mb-1">Restaurant POS</h4>
-    <p class="text-center text-mut small mb-4">Apne account se login karein</p>
+    <p class="text-center text-mut small mb-4">Sign in to your account</p>
     <div class="mb-3">
       <label class="form-label" for="lu">Username</label>
       <input id="lu" class="form-control form-control-lg" autocapitalize="none" autocomplete="username" placeholder="admin">
@@ -257,7 +258,7 @@ function gs(fn, ...args) {
       .withFailureHandler(e => {
         busy(false);
         const msg = (e && e.message) || String(e);
-        if (msg.indexOf('SESSION_EXPIRED') !== -1) { showLogin('Session khatam ho gaya, dobara login karein.'); no(new Error('')); return; }
+        if (msg.indexOf('SESSION_EXPIRED') !== -1) { showLogin('Your session has expired. Please sign in again.'); no(new Error('')); return; }
         no(new Error(msg.replace(/^Error:\s*/, '')));
       })[fn](...args);
   });
@@ -281,7 +282,7 @@ function toast(msg, type) {
   toast._t = setTimeout(() => t.style.display = 'none', type === 'danger' ? 9000 : 3200);
 }
 $('toast').onclick = () => $('toast').style.display = 'none';
-const can = p => B && (B.perms.includes('*') || B.perms.includes(p));
+const can = p => B && (p === 'any' || B.perms.includes('*') || B.perms.includes(p));
 
 /* ================================================================ LOGIN */
 ['lu', 'lp'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); }));
@@ -302,7 +303,7 @@ function showLogin(msg) {
 }
 async function doLogout() {
   try { await gs('logout', TOKEN); } catch (e) {}
-  CART = []; B = null; showLogin(); toast('Logout ho gaya.');
+  CART = []; B = null; showLogin(); toast('Signed out.');
 }
 function enterApp(boot) {
   setBoot(boot, true);
@@ -348,10 +349,14 @@ const NAV = [
   { id: 'payments', icon: 'wallet2', label: 'Vendor Payments', perm: 'accounts' },
   { id: 'expenses', icon: 'piggy-bank', label: 'Expenses', perm: 'accounts' },
   { g: 'Reports' },
-  { id: 'reports', icon: 'bar-chart-line', label: 'Sales & Profit', perm: 'reports' },
+  { id: 'reports', icon: 'bar-chart-line', label: 'Sales Report', perm: 'reports' },
+  { id: 'pnl', icon: 'graph-up-arrow', label: 'Profit & Loss', perm: 'reports' },
+  { id: 'bs', icon: 'bank', label: 'Balance Sheet', perm: 'reports' },
   { id: 'stockreport', icon: 'clipboard-data', label: 'Stock Report', perm: 'reports' },
   { g: 'Admin' },
-  { id: 'settings', icon: 'gear', label: 'Settings', perm: 'admin' }
+  { id: 'settings', icon: 'gear', label: 'Settings', perm: 'admin' },
+  { g: 'Help' },
+  { id: 'help', icon: 'question-circle', label: 'Help & User Guide', perm: 'any' }
 ];
 function renderNav() {
   let html = '', pendingGroup = '';
@@ -380,7 +385,7 @@ function renderPage(soft) {
   updateCartBar();
 }
 function needBranch() {
-  if (B.branchId === 'ALL') { $('content').innerHTML = `<div class="cardx"><div class="empty"><i class="bi bi-shop fs-1 d-block mb-2"></i>Is page ke liye upar se ek branch select karein.</div></div>`; return true; }
+  if (B.branchId === 'ALL') { $('content').innerHTML = `<div class="cardx"><div class="empty"><i class="bi bi-shop fs-1 d-block mb-2"></i>Select a branch from the top bar to use this page.</div></div>`; return true; }
   return false;
 }
 
@@ -453,7 +458,7 @@ const LE = {};
 function lineEditor(key, cfg) {
   LE[key] = cfg;
   const head = `<div class="le-row le-head" style="grid-template-columns:${cfg.grid}">${cfg.cols.map(c => `<div>${c}</div>`).join('')}</div>`;
-  return `${head}<div id="le_${key}"></div><button type="button" class="btn btn-sm btn-outline-secondary mt-1" onclick="leAdd('${key}')"><i class="bi bi-plus-lg"></i> Line add karein</button>`;
+  return `${head}<div id="le_${key}"></div><button type="button" class="btn btn-sm btn-outline-secondary mt-1" onclick="leAdd('${key}')"><i class="bi bi-plus-lg"></i> Add line</button>`;
 }
 function leAdd(key, data) {
   const cfg = LE[key], div = document.createElement('div');
@@ -474,18 +479,18 @@ PAGES.dashboard = async function () {
   const low = B.materials.filter(m => m.active && m.stock <= m.reorder);
   $('dLow').innerHTML = `<div class="cardx"><div class="hd"><h6><i class="bi bi-exclamation-triangle text-danger"></i> Low Stock (${low.length})</h6></div>
     <div class="tw" style="max-height:420px">${low.length ? `<table class="tbl"><tr><th>Material</th><th class="num">Stock</th><th class="num">Reorder</th></tr>${low.map(m =>
-      `<tr><td>${esc(m.name)}</td><td class="num ${m.stock <= 0 ? 'text-danger fw-bold' : ''}">${nice(m.stock, m.unit)}</td><td class="num text-mut">${nice(m.reorder, m.unit)}</td></tr>`).join('')}</table>` : '<div class="empty">Sab stock theek hai 👍</div>'}</div></div>`;
+      `<tr><td>${esc(m.name)}</td><td class="num ${m.stock <= 0 ? 'text-danger fw-bold' : ''}">${nice(m.stock, m.unit)}</td><td class="num text-mut">${nice(m.reorder, m.unit)}</td></tr>`).join('')}</table>` : '<div class="empty">All stock is above reorder level.</div>'}</div></div>`;
   const r = await run('getReport', { from: today(), to: today() });
   if (!r || PAGE !== 'dashboard') return;
   $('dk').innerHTML = [
-    kpi('Aaj ki Sale', money(r.sales), 'cash-stack', 'ic-o'),
+    kpi("Today's Sales", money(r.sales), 'cash-stack', 'ic-o'),
     kpi('Paid Orders', r.paidOrders + (r.pending ? ` <small class="text-warning">(${r.pending} pending)</small>` : ''), 'receipt', 'ic-b'),
     kpi('Gross Profit', money(r.grossProfit), 'graph-up-arrow', 'ic-g'),
     kpi('Expenses', money(r.expenses), 'wallet2', 'ic-r')
   ].map(x => `<div class="col-6 col-xl-3">${x}</div>`).join('');
-  $('dTop').innerHTML = `<div class="cardx"><div class="hd"><h6><i class="bi bi-trophy text-brand"></i> Aaj ke Top Items</h6></div><div class="tw">
+  $('dTop').innerHTML = `<div class="cardx"><div class="hd"><h6><i class="bi bi-trophy text-brand"></i> Today's Top Items</h6></div><div class="tw">
     ${r.items.length ? `<table class="tbl"><tr><th>Item</th><th class="num">Qty</th><th class="num">Sale</th></tr>${r.items.slice(0, 10).map(i =>
-      `<tr><td>${esc(i.name)}${i.type === 'Deal' ? ' <span class="pill p-info">Deal</span>' : ''}</td><td class="num">${fmt(i.qty)}</td><td class="num">${fmt2(i.amount)}</td></tr>`).join('')}</table>` : '<div class="empty">Aaj abhi koi sale nahi.</div>'}</div></div>`;
+      `<tr><td>${esc(i.name)}${i.type === 'Deal' ? ' <span class="pill p-info">Deal</span>' : ''}</td><td class="num">${fmt(i.qty)}</td><td class="num">${fmt2(i.amount)}</td></tr>`).join('')}</table>` : '<div class="empty">No sales yet today.</div>'}</div></div>`;
 };
 const neg = n => N(n) ? '-' + fmt2(n) : fmt2(0);
 const kpi = (t, v, icon, cls) => `<div class="cardx kpi"><div class="ic ${cls}"><i class="bi bi-${icon}"></i></div><div><div class="t">${t}</div><div class="v">${v}</div></div></div>`;
@@ -499,7 +504,7 @@ PAGES.pos = function (soft) {
   $('content').innerHTML = `<div class="row g-3">
     <div class="col-lg-8">
       <div class="d-flex gap-2 mb-2"><div class="input-group"><span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
-        <input id="posQ" class="form-control" placeholder="Item search karein…" value="${esc(POSQ)}" oninput="POSQ=this.value;renderTiles()"></div></div>
+        <input id="posQ" class="form-control" placeholder="Search items…" value="${esc(POSQ)}" oninput="POSQ=this.value;renderTiles()"></div></div>
       <div class="chips mb-3" id="posCats">${cats.map(c => `<button class="chip ${c === POSCAT ? 'on' : ''}" onclick="POSCAT='${esc(c)}';PAGES.pos()">${esc(c)}</button>`).join('')}</div>
       <div class="tiles" id="posTiles"></div>
     </div>
@@ -546,7 +551,7 @@ function renderTiles() {
     return `<div class="tile ${out ? 'out' : ''}" onclick="addCart('${x.type}','${x.id}')">
       ${x.type === 'Deal' ? '<span class="tag pill p-info">DEAL</span>' : out ? '<span class="tag pill p-bad">OUT</span>' : (x.make !== Infinity && x.make <= 5 ? `<span class="tag pill p-warn">${x.make} left</span>` : '')}
       <div class="n">${esc(x.name)}</div><div class="p">${money(x.price)}</div></div>`;
-  }).join('') : '<div class="empty" style="grid-column:1/-1">Koi item nahi. Menu & Recipes mein items add karein.</div>';
+  }).join('') : '<div class="empty" style="grid-column:1/-1">No items. Add items in Menu & Recipes.</div>';
 }
 function addCart(type, id) {
   const src = type === 'Deal' ? B.deals.find(d => d.id === id) : B.menu.find(m => m.id === id);
@@ -562,7 +567,7 @@ function renderCart() {
   $('cartLines').innerHTML = CART.length ? CART.map((l, i) => `<div class="cl"><div class="nm">${esc(l.name)}<div class="text-mut small">${money(l.price)}</div></div>
     <button class="qbtn" onclick="chgQty(${i},-1)"><i class="bi bi-dash"></i></button><b style="min-width:22px;text-align:center">${l.qty}</b>
     <button class="qbtn" onclick="chgQty(${i},1)"><i class="bi bi-plus"></i></button><div style="min-width:70px;text-align:right" class="fw-bold">${fmt2(l.price * l.qty)}</div></div>`).join('')
-    : '<div class="empty py-4"><i class="bi bi-basket fs-2 d-block"></i>Item par click karein</div>';
+    : '<div class="empty py-4"><i class="bi bi-basket fs-2 d-block"></i>Tap an item to add it</div>';
   const sub = cartSub(), tx = N(B.settings.Tax_Percent), tax = sub * tx / 100;
   $('cartTot').innerHTML = `<div class="tot"><span>Subtotal</span><span>${fmt2(sub)}</span></div>${tx ? `<div class="tot"><span>Tax ${tx}%</span><span>${fmt2(tax)}</span></div>` : ''}
     <div class="tot big"><span>Total</span><span>${money(sub + tax)}</span></div>`;
@@ -575,7 +580,7 @@ function updateCartBar() {
   $('cbTotal').textContent = B ? money(cartSub()) : '';
 }
 async function sendOrder(payNow) {
-  if (!CART.length) return toast('Cart khali hai.', 'warning');
+  if (!CART.length) return toast('Cart is empty.', 'warning');
   const lines = CART.map(l => ({ type: l.type, id: l.id, qty: l.qty }));
   const base = Object.assign({ lines }, META);
   if (payNow) {
@@ -588,7 +593,7 @@ async function sendOrder(payNow) {
     });
   }
   const r = await run('createOrder', base);
-  if (r) { afterOrder(); toast('Order ' + r.orderNo + ' cashier ko chala gaya ✔'); }
+  if (r) { afterOrder(); toast('Order ' + r.orderNo + ' sent to cashier ✔'); }
 }
 function afterOrder() { CART = []; META = { orderType: META.orderType, tableNo: '', customer: '', phone: '', note: '' }; PAGES.pos(); renderNav(); }
 
@@ -646,7 +651,7 @@ PAGES.cashier = function () {
         <div class="small text-mut">By ${esc(o.taker)}</div></div>
       <div class="p-3 pt-0 d-flex gap-2"><button class="btn btn-brand flex-fill" onclick="collect('${o.id}')"><i class="bi bi-cash"></i> Collect Payment</button>
         <button class="btn btn-outline-danger" title="Cancel" onclick="cancelOrd('${o.id}')"><i class="bi bi-x-circle"></i></button></div></div></div>`).join('')
-      : '<div class="col-12"><div class="cardx"><div class="empty"><i class="bi bi-check2-circle fs-1 d-block"></i>Koi pending order nahi.</div></div></div>'}</div>`;
+      : '<div class="col-12"><div class="cardx"><div class="empty"><i class="bi bi-check2-circle fs-1 d-block"></i>No pending orders.</div></div></div>'}</div>`;
 };
 function collect(id) {
   const o = B.pending.find(x => x.id === id);
@@ -654,13 +659,13 @@ function collect(id) {
   payModal({ subtotal: o.subtotal, title: 'Payment · ' + o.no }, async pay => {
     const r = await run('payOrder', Object.assign({ orderId: id }, pay));
     if (!r) return false;
-    toast('Payment ho gayi ✔'); printReceipt(r.receipt); PAGES.cashier(); return true;
+    toast('Payment received ✔'); printReceipt(r.receipt); PAGES.cashier(); return true;
   });
 }
 async function cancelOrd(id) {
-  const reason = await askBox('Order cancel karne ki wajah (optional):', true);
+  const reason = await askBox('Reason for cancelling (optional):', true);
   if (reason === null) return;
-  if (await run('cancelOrder', { orderId: id, reason }, 'Order cancel ho gaya.')) PAGES.cashier();
+  if (await run('cancelOrder', { orderId: id, reason }, 'Order cancelled.')) PAGES.cashier();
 }
 
 /* ================================================================ RECEIPT / PRINT */
@@ -713,7 +718,7 @@ PAGES.orders = async function () {
       <td>${statusPill(o.status)}</td><td>${esc(o.method)}</td><td class="num fw-bold">${fmt2(o.total)}</td>
       <td class="text-end"><button class="btn btn-sm btn-light" onclick="viewOrder('${o.id}')"><i class="bi bi-eye"></i></button></td></tr>`).join('')}
     <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 7 : 6}">Paid: ${paid.length} orders</td><td class="num">${fmt2(paid.reduce((s, o) => s + o.total, 0))}</td><td></td></tr></tfoot></table>`
-    : '<div class="empty">Is dauran koi order nahi.</div>';
+    : '<div class="empty">No orders in this period.</div>';
 };
 const statusPill = s => `<span class="pill ${({ Paid: 'p-ok', Pending: 'p-warn', Cancelled: 'p-mut', Void: 'p-bad' })[s] || 'p-mut'}">${esc(s)}</span>`;
 function viewOrder(id) {
@@ -731,9 +736,9 @@ function viewOrder(id) {
   });
 }
 async function voidOrd(id) {
-  const reason = await askBox('Void karne ki wajah likhein (stock wapas aa jayega):', true);
+  const reason = await askBox('Reason for void (stock will be returned):', true);
   if (!reason) return;
-  if (await run('voidOrder', { orderId: id, reason }, 'Order void ho gaya, stock wapas aa gaya.')) { closeModal(); refresh(); }
+  if (await run('voidOrder', { orderId: id, reason }, 'Order voided and stock returned.')) { closeModal(); refresh(); }
 }
 
 /* ================================================================ STOCK */
@@ -772,7 +777,7 @@ function stockTable() {
         <td class="text-end text-nowrap"><button class="btn btn-sm btn-light" onclick="materialModal('${m.id}')"><i class="bi bi-pencil"></i></button>
         <button class="btn btn-sm btn-light text-danger" onclick="delMaterial('${m.id}')"><i class="bi bi-trash"></i></button></td></tr>`;
     }).join('')}<tfoot><tr><td colspan="5">Total</td><td class="num">${fmt2(list.reduce((s, m) => s + m.value, 0))}</td><td colspan="2"></td></tr></tfoot></table>`
-    : '<div class="empty">Koi material nahi. "New Material" ya Menu &amp; Recipes &gt; Recipe Library se shuru karein.</div>';
+    : '<div class="empty">No materials yet. Click "New Material", or import from Menu &amp; Recipes &gt; Standard Recipe Library.</div>';
 }
 function materialModal(id) {
   const m = B.materials.find(x => x.id === id) || { name: '', category: '', unit: 'GRM', reorder: '', active: true };
@@ -782,23 +787,23 @@ function materialModal(id) {
     body: `<div class="row g-3">${field('mN', 'Material name', inp('mN', m.name, 'text', 'placeholder="e.g. Chicken Boneless"'))}
       ${field('mC', 'Category', inp('mC', m.category, 'text', 'list="catList" placeholder="Meat, Dairy, Vegetables…"') + `<datalist id="catList">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`, 'col-6')}
       ${field('mU', 'Stock unit', sel('mU', B.units.map(u => opt(u.name, u.name + (u.base !== u.name ? ' (' + u.factor + ' ' + u.base + ')' : ''), m.unit)).join('')), 'col-6')}
-      ${field('mR', 'Reorder level (is se kam ho to Low Stock)', inp('mR', m.reorder, 'number', 'min="0"'), 'col-6')}
+      ${field('mR', 'Reorder level (below this = Low Stock)', inp('mR', m.reorder, 'number', 'min="0"'), 'col-6')}
       ${field('mA', 'Status', sel('mA', opt('1', 'Active', m.active ? '1' : '0') + opt('0', 'Inactive', m.active ? '1' : '0')), 'col-6')}
-      <div class="col-12 hint">Tip: chhota unit rakhein (GRM, ML, PCS). Purchase KG / Litre mein bhi kar sakte hain, system khud convert karega.</div></div>`,
-    onSave: async () => !!(await run('saveMaterial', { id, name: val('mN'), category: val('mC'), unit: val('mU'), reorder: val('mR'), active: val('mA') === '1' }, 'Material save ho gaya.')) && (await refreshQuiet(), true)
+      <div class="col-12 hint">Tip: keep the smallest unit (GRM, ML, PCS). You can still buy in KG or litres; the system converts automatically.</div></div>`,
+    onSave: async () => !!(await run('saveMaterial', { id, name: val('mN'), category: val('mC'), unit: val('mU'), reorder: val('mR'), active: val('mA') === '1' }, 'Material saved.')) && (await refreshQuiet(), true)
   });
 }
 async function refreshQuiet() { if (await run('boot')) renderPage(); }
 async function delMaterial(id) {
   const m = B.materials.find(x => x.id === id);
-  if (!await confirmBox('"' + m.name + '" delete karein?')) return;
-  if (await run('deleteMaterial', { id }, 'Delete ho gaya.')) refreshQuiet();
+  if (!await confirmBox('Delete "' + m.name + '"?')) return;
+  if (await run('deleteMaterial', { id }, 'Deleted.')) refreshQuiet();
 }
 function adjustModal(mode) {
-  const T = { WASTAGE: ['Wastage / Damage', 'Jitna kharab hua', 'Stock se minus ho jayega.'], COUNT: ['Physical Stock Count', 'Counted stock', 'Jo stock gin kar likhenge woh system mein set ho jayega; farq record hoga.'], OPENING: ['Opening Stock', 'Quantity', 'Branch ka shuru ka stock (rate ke sath) add hoga.'] }[mode];
+  const T = { WASTAGE: ['Wastage / Damage', 'Quantity wasted', 'This quantity is removed from stock.'], COUNT: ['Physical Stock Count', 'Counted stock', 'Enter the stock you physically counted. The system sets it and records the difference.'], OPENING: ['Opening Stock', 'Quantity', 'Starting stock of this branch, with its rate per unit.'] }[mode];
   modal({
     title: T[0], size: 'lg', saveText: 'Save',
-    body: `<div class="row g-3 mb-3">${field('aD', 'Date', inp('aD', today(), 'date'), 'col-md-4')}${field('aN', 'Note', inp('aN', '', 'text', 'placeholder="Wajah / detail"'), 'col-md-8')}</div>
+    body: `<div class="row g-3 mb-3">${field('aD', 'Date', inp('aD', today(), 'date'), 'col-md-4')}${field('aN', 'Note', inp('aN', '', 'text', 'placeholder="Reason / details"'), 'col-md-8')}</div>
       <div class="hint mb-2">${T[2]}</div>
       ${lineEditor('adj', {
         grid: mode === 'OPENING' ? '2fr 1fr 1fr 1fr 36px' : '2fr 1fr 1fr 36px',
@@ -810,7 +815,7 @@ function adjustModal(mode) {
     after: () => leAdd('adj'),
     onSave: async () => {
       const lines = leRows('adj').map(r => ({ materialId: r.querySelector('.m').value, qty: r.querySelector('.q').value, rate: r.querySelector('.r') ? r.querySelector('.r').value : 0 })).filter(l => l.materialId);
-      return !!(await run('stockAdjust', { mode, date: val('aD'), note: val('aN'), lines }, T[0] + ' save ho gaya.')) && (renderPage(), true);
+      return !!(await run('stockAdjust', { mode, date: val('aD'), note: val('aN'), lines }, T[0] + ' saved.')) && (renderPage(), true);
     }
   });
 }
@@ -818,14 +823,14 @@ function transferModal() {
   const others = B.branches.filter(b => b.active && b.id !== B.branchId);
   modal({
     title: 'Stock Transfer to Branch', size: 'lg', saveText: 'Transfer',
-    body: `<div class="row g-3 mb-3">${field('tB', 'Kis branch ko', sel('tB', others.map(b => opt(b.id, b.name)).join('')), 'col-md-4')}${field('tD', 'Date', inp('tD', today(), 'date'), 'col-md-3')}${field('tN', 'Note', inp('tN', ''), 'col-md-5')}</div>
+    body: `<div class="row g-3 mb-3">${field('tB', 'To branch', sel('tB', others.map(b => opt(b.id, b.name)).join('')), 'col-md-4')}${field('tD', 'Date', inp('tD', today(), 'date'), 'col-md-3')}${field('tN', 'Note', inp('tN', ''), 'col-md-5')}</div>
       ${lineEditor('trf', { grid: '2fr 1fr 1fr 36px', cols: ['Material', 'Qty (stock unit)', 'Available', ''],
         row: d => `<select class="form-select form-select-sm m">${matOptions(d.materialId)}</select><input type="number" class="form-control form-control-sm q" min="0" step="any"><div class="small text-mut c"></div>`,
         onRow: (row) => { const m = B.materials.find(x => x.id === row.querySelector('.m').value); row.querySelector('.c').textContent = m ? nice(m.stock, m.unit) : ''; } })}`,
     after: () => leAdd('trf'),
     onSave: async () => {
       const lines = leRows('trf').map(r => ({ materialId: r.querySelector('.m').value, qty: r.querySelector('.q').value })).filter(l => l.materialId);
-      return !!(await run('stockTransfer', { toBranch: val('tB'), date: val('tD'), note: val('tN'), lines }, 'Transfer ho gaya.')) && (renderPage(), true);
+      return !!(await run('stockTransfer', { toBranch: val('tB'), date: val('tD'), note: val('tN'), lines }, 'Stock transferred.')) && (renderPage(), true);
     }
   });
 }
@@ -848,7 +853,7 @@ PAGES.moves = async function () {
   $('mvList').innerHTML = r.length ? `<table class="tbl"><tr><th>Date</th>${B.branchId === 'ALL' ? '<th>Branch</th>' : ''}<th>Material</th><th>Type</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Value</th><th>Note</th><th>User</th></tr>
     ${r.map(m => `<tr><td class="small text-nowrap">${esc(m.date)}</td>${B.branchId === 'ALL' ? `<td>${esc(m.branch)}</td>` : ''}<td>${esc(m.material)}</td><td>${tp(m.type)}</td>
       <td class="num ${m.qty < 0 ? 'text-danger' : 'text-success'}">${m.qty > 0 ? '+' : ''}${nice(m.qty, m.unit)}</td><td class="num">${fmt(m.rate)}</td><td class="num">${fmt2(m.value)}</td><td class="small">${esc(m.note)}</td><td class="small">${esc(m.user)}</td></tr>`).join('')}</table>`
-    : '<div class="empty">Koi movement nahi.</div>';
+    : '<div class="empty">No stock movements.</div>';
 };
 
 /* ================================================================ PURCHASES */
@@ -872,7 +877,7 @@ PAGES.purchases = async function () {
       <td class="text-end text-nowrap">${b.branchId === B.branchId ? `<button class="btn btn-sm btn-light" onclick="billModal('${b.id}')"><i class="bi bi-pencil"></i></button>
       <button class="btn btn-sm btn-light text-danger" onclick="delBill('${b.id}')"><i class="bi bi-trash"></i></button>` : ''}</td></tr>`).join('')}
     <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 5 : 4}">${r.length} bills</td><td class="num">${fmt2(r.reduce((s, b) => s + b.total, 0))}</td><td colspan="3"></td></tr></tfoot></table>`
-    : '<div class="empty">Is dauran koi purchase bill nahi.</div>';
+    : '<div class="empty">No purchase bills in this period.</div>';
 };
 function billModal(id) {
   const b = PB.list.find(x => x.id === id) || { billNo: '', vendorId: '', date: today(), note: '', lines: [] };
@@ -892,12 +897,12 @@ function billModal(id) {
         onChange: () => { const t = leRows('bill').reduce((s, r) => s + N(r.querySelector('.a').value), 0); $('pTot').textContent = money(t); }
       })}
       <div class="d-flex justify-content-end mt-2"><div class="tot big" style="min-width:260px"><span>Bill Total</span><span id="pTot">0</span></div></div>
-      ${id ? '' : `<div class="row g-3 mt-1">${field('pP', 'Abhi kitna pay kiya? (optional)', inp('pP', '', 'number', 'min="0" placeholder="0 = sara udhaar"'), 'col-md-4')}
+      ${id ? '' : `<div class="row g-3 mt-1">${field('pP', 'Paid now (optional)', inp('pP', '', 'number', 'min="0" placeholder="0 = full amount on credit"'), 'col-md-4')}
         ${field('pM', 'Payment method', sel('pM', csv(B.settings.Pay_Methods).filter(m => m !== 'Credit').map(m => opt(m, m)).join('')), 'col-md-3')}</div>`}`,
     after: () => { if (b.lines.length) b.lines.forEach(l => leAdd('bill', l)); else leAdd('bill'); },
     onSave: async () => {
       const lines = leRows('bill').map(r => ({ materialId: r.querySelector('.m').value, qty: r.querySelector('.q').value, unit: r.querySelector('.u').value, amount: r.querySelector('.a').value })).filter(l => l.materialId);
-      const r = await run('saveBill', { id, vendorId: val('pV'), billNo: val('pB'), date: val('pD'), note: val('pN'), lines, paidNow: val('pP'), payMethod: val('pM') }, 'Bill save ho gaya, stock update ho gaya ✔');
+      const r = await run('saveBill', { id, vendorId: val('pV'), billNo: val('pB'), date: val('pD'), note: val('pN'), lines, paidNow: val('pP'), payMethod: val('pM') }, 'Bill saved and stock updated ✔');
       if (r) PAGES.purchases();
       return !!r;
     }
@@ -911,8 +916,8 @@ function billRowCalc(row) {
   c.innerHTML = qs > 0 ? `= ${qf(qs)} ${esc(m.unit)} · <b>${fmt(a / qs)}</b>/${esc(m.unit)}` : '';
 }
 async function delBill(id) {
-  if (!await confirmBox('Yeh bill delete karein? Is ka stock minus ho jayega aur bill ke sath ki payment bhi delete hogi.')) return;
-  if (await run('deleteBill', { id }, 'Bill delete ho gaya.')) PAGES.purchases();
+  if (!await confirmBox('Delete this bill? Its stock will be removed and any payment made with the bill will also be deleted.')) return;
+  if (await run('deleteBill', { id }, 'Bill deleted.')) PAGES.purchases();
 }
 
 /* ================================================================ MENU & RECIPES */
@@ -929,7 +934,7 @@ function menuItems() {
   const q = MQ.toLowerCase();
   const list = B.menu.filter(m => !q || m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
   $('mBody').innerHTML = `<div class="cardx"><div class="hd toolbar"><input class="form-control form-control-sm" style="max-width:240px" placeholder="Search…" value="${esc(MQ)}" oninput="MQ=this.value;menuItems()">
-    <span class="hint">Cost is branch ke average purchase rate se hai.</span>
+    <span class="hint">Cost uses this branch's weighted average purchase rate.</span>
     <button class="btn btn-sm btn-brand ms-auto" onclick="itemModal()"><i class="bi bi-plus-lg"></i> New Item</button></div>
     <div class="tw">${list.length ? `<table class="tbl"><tr><th>Item</th><th>Category</th><th class="num">Price</th><th class="num">Recipe Cost</th><th class="num">Margin</th><th>Recipe</th><th>Status</th><th></th></tr>
     ${list.map(m => { const mg = margin(m.price, m.cost); return `<tr><td class="fw-bold">${esc(m.name)}</td><td>${esc(m.category)}</td><td class="num">${fmt2(m.price)}</td><td class="num">${fmt2(m.cost)}</td>
@@ -939,7 +944,7 @@ function menuItems() {
       <td class="text-end text-nowrap"><button class="btn btn-sm btn-light" onclick="itemModal('${m.id}')"><i class="bi bi-pencil"></i></button>
       <button class="btn btn-sm btn-light" title="Copy" onclick="itemModal('${m.id}',true)"><i class="bi bi-copy"></i></button>
       <button class="btn btn-sm btn-light text-danger" onclick="delItem('${m.id}')"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')}</table>`
-    : '<div class="empty">Koi menu item nahi. <a href="#" onclick="MTAB=\'lib\';PAGES.menu();return false">Standard Recipe Library</a> se ek click mein import karein.</div>'}</div></div>`;
+    : '<div class="empty">No menu items yet. <a href="#" onclick="MTAB=\'lib\';PAGES.menu();return false">Standard Recipe Library</a>: import with one click.</div>'}</div></div>`;
 }
 function itemModal(id, copy) {
   const m = B.menu.find(x => x.id === id) || { name: '', category: '', price: '', active: true, recipe: [] };
@@ -950,18 +955,18 @@ function itemModal(id, copy) {
       ${field('iC', 'Category', inp('iC', m.category, 'text', 'list="icat"') + `<datalist id="icat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`, 'col-md-3')}
       ${field('iP', 'Selling price', inp('iP', m.price, 'number', 'min="0"'), 'col-md-2')}
       ${field('iA', 'Status', sel('iA', opt('1', 'Active', m.active ? '1' : '0') + opt('0', 'Inactive', m.active ? '1' : '0')), 'col-md-2')}</div>
-      <h6 class="fw-bold mb-2"><i class="bi bi-list-check text-brand"></i> Recipe (1 serving ke liye raw material)</h6>
+      <h6 class="fw-bold mb-2"><i class="bi bi-list-check text-brand"></i> Recipe (raw material for 1 serving)</h6>
       ${lineEditor('rcp', { grid: '2.4fr 1fr 1fr 1.2fr 36px', cols: ['Material', 'Qty', 'Unit', 'Cost', ''],
         row: d => `<select class="form-select form-select-sm m">${matOptions(d.materialId)}</select><input type="number" class="form-control form-control-sm q" min="0" step="any" value="${d.qty || ''}">
           <select class="form-select form-select-sm u">${unitOptionsFor(d.materialId, d.unit)}</select><div class="small text-mut c text-end"></div>`,
         onRow: (row, e) => { if (e && e.classList.contains('m')) row.querySelector('.u').innerHTML = unitOptionsFor(e.value); },
         onChange: recipeCalc })}
       <div class="d-flex justify-content-end gap-4 mt-3 flex-wrap"><div class="tot"><span class="me-3">Recipe cost</span><b id="rcC">0</b></div><div class="tot"><span class="me-3">Margin</span><b id="rcM">-</b></div></div>
-      <div class="hint mt-2">Har dafa yeh item bikega, upar wala raw material is branch ke stock se minus hoga. Naya material chahiye to pehle Stock page par add karein.</div>`,
+      <div class="hint mt-2">Each time this item is sold, these raw materials are deducted from the branch stock. Need a new material? Add it on the Stock page first.</div>`,
     after: () => { if (m.recipe.length) m.recipe.forEach(r => leAdd('rcp', r)); else leAdd('rcp'); $('iP').addEventListener('input', recipeCalc); },
     onSave: async () => {
       const recipe = leRows('rcp').map(r => ({ materialId: r.querySelector('.m').value, qty: r.querySelector('.q').value, unit: r.querySelector('.u').value })).filter(l => l.materialId);
-      return !!(await run('saveMenuItem', { id: copy ? '' : id, name: val('iN'), category: val('iC'), price: val('iP'), active: val('iA') === '1', recipe }, 'Item save ho gaya.')) && (PAGES.menu(), true);
+      return !!(await run('saveMenuItem', { id: copy ? '' : id, name: val('iN'), category: val('iC'), price: val('iP'), active: val('iA') === '1', recipe }, 'Item saved.')) && (PAGES.menu(), true);
     }
   });
 }
@@ -978,7 +983,7 @@ function recipeCalc() {
   $('rcM').textContent = p ? margin(p, total) + '% (' + fmt2(p - total) + ')' : '-';
 }
 async function delItem(id) {
-  if (!await confirmBox('Yeh item delete karein?')) return;
+  if (!await confirmBox('Delete this item?')) return;
   if (await run('deleteMenuItem', { id }, 'Done.')) PAGES.menu();
 }
 function menuDeals() {
@@ -990,7 +995,7 @@ function menuDeals() {
       <td>${d.active ? '<span class="pill p-ok">Active</span>' : '<span class="pill p-mut">Inactive</span>'}</td>
       <td class="text-end text-nowrap"><button class="btn btn-sm btn-light" onclick="dealModal('${d.id}')"><i class="bi bi-pencil"></i></button>
       <button class="btn btn-sm btn-light text-danger" onclick="delDeal('${d.id}')"><i class="bi bi-trash"></i></button></td></tr>`; }).join('')}</table>`
-    : '<div class="empty">Koi deal nahi.</div>'}</div></div>`;
+    : '<div class="empty">No deals yet.</div>'}</div></div>`;
 }
 function dealModal(id) {
   const d = B.deals.find(x => x.id === id) || { name: '', price: '', active: true, items: [] };
@@ -1004,18 +1009,18 @@ function dealModal(id) {
         onChange: () => {
           let c = 0, v = 0;
           leRows('deal').forEach(r => { const m = B.menu.find(x => x.id === r.querySelector('.m').value); if (m) { c += m.cost * N(r.querySelector('.q').value); v += m.price * N(r.querySelector('.q').value); } });
-          $('dSum').innerHTML = `Items ki asal qeemat: <b>${money(v)}</b> · Recipe cost: <b>${money(c)}</b>`;
+          $('dSum').innerHTML = `Items at menu price: <b>${money(v)}</b> · Recipe cost: <b>${money(c)}</b>`;
         } })}
       <div class="hint mt-2" id="dSum"></div>`,
     after: () => { if (d.items.length) d.items.forEach(i => leAdd('deal', i)); else leAdd('deal'); },
     onSave: async () => {
       const items = leRows('deal').map(r => ({ itemId: r.querySelector('.m').value, qty: r.querySelector('.q').value })).filter(i => i.itemId);
-      return !!(await run('saveDeal', { id, name: val('dN'), price: val('dP'), active: val('dA') === '1', items }, 'Deal save ho gayi.')) && (PAGES.menu(), true);
+      return !!(await run('saveDeal', { id, name: val('dN'), price: val('dP'), active: val('dA') === '1', items }, 'Deal saved.')) && (PAGES.menu(), true);
     }
   });
 }
 async function delDeal(id) {
-  if (!await confirmBox('Yeh deal delete karein?')) return;
+  if (!await confirmBox('Delete this deal?')) return;
   if (await run('deleteDeal', { id }, 'Done.')) PAGES.menu();
 }
 let LIB = null;
@@ -1026,7 +1031,7 @@ async function libraryPage() {
   const cats = {};
   LIB.items.forEach(i => (cats[i.category] = cats[i.category] || []).push(i));
   $('mBody').innerHTML = `<div class="cardx"><div class="hd"><h6><i class="bi bi-book text-brand"></i> Standard Recipes</h6>
-    <span class="hint">Restaurant ki aam recipes, standard quantities ke sath. Select karke import karein, phir Menu Items mein apni quantity / price badal lein. Missing raw materials khud ban jayenge.</span>
+    <span class="hint">Common restaurant recipes with standard quantities. Select and import, then change quantities and prices in Menu Items. Missing raw materials are created automatically.</span>
     <div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-light" onclick="libAll(true)">Select all</button><button class="btn btn-sm btn-light" onclick="libAll(false)">None</button>
     <button class="btn btn-sm btn-brand" onclick="libImport()"><i class="bi bi-download"></i> Import Selected</button></div></div>
     <div class="bd"><div class="row g-3">${Object.keys(cats).map(c => `<div class="col-md-6 col-xl-4"><h6 class="fw-bold text-brand">${esc(c)}</h6>
@@ -1040,10 +1045,10 @@ async function libraryPage() {
 function libAll(on) { document.querySelectorAll('.li:not(:disabled),.ld:not(:disabled)').forEach(c => c.checked = on); }
 async function libImport() {
   const items = Array.from(document.querySelectorAll('.li:checked')).map(c => c.value), deals = Array.from(document.querySelectorAll('.ld:checked')).map(c => c.value);
-  if (!items.length && !deals.length) return toast('Pehle recipes select karein.', 'warning');
+  if (!items.length && !deals.length) return toast('Select recipes first.', 'warning');
   const r = await run('importLibrary', { items, deals });
   if (!r) return;
-  toast(`Import ho gaya: ${r.added.items} items, ${r.added.deals} deals, ${r.added.materials} naye materials.` + (r.skipped.length ? '\nSkip: ' + r.skipped.join('; ') : ''), r.skipped.length ? 'warning' : 'success');
+  toast(`Imported ${r.added.items} items, ${r.added.deals} deals and ${r.added.materials} new materials.` + (r.skipped.length ? '\nSkipped: ' + r.skipped.join('; ') : ''), r.skipped.length ? 'warning' : 'success');
   MTAB = 'items'; PAGES.menu();
 }
 
@@ -1056,7 +1061,7 @@ PAGES.vendors = function () {
       <div class="col-6 col-xl-3">${kpi('Vendors', (B.vendors || []).length, 'people', 'ic-b')}</div>
       <div class="col-6 col-xl-3">${kpi('Total Payable', money(totalBal), 'cash-stack', 'ic-r')}</div></div>
     <div class="cardx"><div class="hd toolbar"><input class="form-control form-control-sm" style="max-width:240px" placeholder="Search vendor…" value="${esc(VQ)}" oninput="VQ=this.value;PAGES.vendors()">
-      <span class="hint">Balance = Opening + Bills − Payments (sab branches)</span>
+      <span class="hint">Balance = Opening + Bills − Payments (all branches)</span>
       <button class="btn btn-sm btn-brand ms-auto" onclick="vendorModal()"><i class="bi bi-plus-lg"></i> New Vendor</button></div>
     <div class="tw">${vs.length ? `<table class="tbl"><tr><th>Vendor</th><th>Phone</th><th class="num">Opening</th><th class="num">Bills</th><th class="num">Paid</th><th class="num">Balance (Payable)</th><th></th></tr>
     ${vs.map(v => `<tr><td class="fw-bold">${esc(v.name)} ${v.active ? '' : '<span class="pill p-mut">Inactive</span>'}</td><td>${esc(v.phone)}</td><td class="num">${fmt2(v.opening)}</td><td class="num">${fmt2(v.billed)}</td><td class="num">${fmt2(v.paid)}</td>
@@ -1065,28 +1070,28 @@ PAGES.vendors = function () {
       <button class="btn btn-sm btn-outline-success" onclick="paymentModal(null,'${v.id}')"><i class="bi bi-cash"></i> Pay</button>
       <button class="btn btn-sm btn-light" onclick="vendorModal('${v.id}')"><i class="bi bi-pencil"></i></button>
       <button class="btn btn-sm btn-light text-danger" onclick="delVendor('${v.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join('')}
-    <tfoot><tr><td colspan="5">Total</td><td class="num">${fmt2(vs.reduce((s, v) => s + v.balance, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">Koi vendor nahi.</div>'}</div></div>
+    <tfoot><tr><td colspan="5">Total</td><td class="num">${fmt2(vs.reduce((s, v) => s + v.balance, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">No vendors yet.</div>'}</div></div>
     <div id="ledgerBox" class="mt-3"></div>`;
 };
 function vendorModal(id, fromBill) {
   const v = (B.vendors || []).find(x => x.id === id) || { name: '', phone: '', address: '', opening: 0, active: true, note: '' };
   const html = `<div class="row g-3">${field('vN', 'Vendor name', inp('vN', v.name))}${field('vP', 'Phone', inp('vP', v.phone), 'col-6')}
-    ${field('vO', 'Opening balance (pehle ka udhaar)', inp('vO', v.opening, 'number'), 'col-6')}${field('vA', 'Address', inp('vA', v.address))}
+    ${field('vO', 'Opening balance (amount already owed)', inp('vO', v.opening, 'number'), 'col-6')}${field('vA', 'Address', inp('vA', v.address))}
     ${field('vT', 'Note', inp('vT', v.note), 'col-8')}${field('vS', 'Status', sel('vS', opt('1', 'Active', v.active ? '1' : '0') + opt('0', 'Inactive', v.active ? '1' : '0')), 'col-4')}</div>`;
   if (fromBill) {   // small inline prompt from inside the bill form (keeps the bill modal open)
-    askBox('Naye vendor ka naam:', true).then(name => {
+    askBox('New vendor name:', true).then(name => {
     if (!name) return;
-    run('saveVendor', { name }, 'Vendor add ho gaya.').then(r => { if (r) { $('pV').innerHTML = '<option value="">-- Vendor --</option>' + B.vendors.filter(x => x.active).map(x => opt(x.id, x.name, r.id)).join(''); } });
+    run('saveVendor', { name }, 'Vendor added.').then(r => { if (r) { $('pV').innerHTML = '<option value="">-- Vendor --</option>' + B.vendors.filter(x => x.active).map(x => opt(x.id, x.name, r.id)).join(''); } });
     });
     return;
   }
   modal({
     title: id ? 'Edit Vendor' : 'New Vendor', body: html,
-    onSave: async () => !!(await run('saveVendor', { id, name: val('vN'), phone: val('vP'), opening: val('vO'), address: val('vA'), note: val('vT'), active: val('vS') === '1' }, 'Vendor save ho gaya.')) && (renderPage(), true)
+    onSave: async () => !!(await run('saveVendor', { id, name: val('vN'), phone: val('vP'), opening: val('vO'), address: val('vA'), note: val('vT'), active: val('vS') === '1' }, 'Vendor saved.')) && (renderPage(), true)
   });
 }
 async function delVendor(id) {
-  if (!await confirmBox('Vendor delete karein?')) return;
+  if (!await confirmBox('Delete this vendor?')) return;
   if (await run('deleteVendor', { id }, 'Done.')) renderPage();
 }
 let LG = { id: '', from: '', to: '' };
@@ -1129,7 +1134,7 @@ PAGES.payments = async function () {
     ${r.map(x => `<tr><td>${esc(x.date)}</td><td class="fw-bold">${esc(x.vendor)}</td><td>${esc(x.method)}</td><td>${esc(x.reference)}</td><td class="small">${esc(x.branch)}</td><td class="small">${esc(x.note)}</td><td class="num fw-bold">${fmt2(x.amount)}</td>
       <td class="text-end text-nowrap">${x.billId ? '<span class="hint">with bill</span>' : `<button class="btn btn-sm btn-light" onclick="paymentModal('${x.id}')"><i class="bi bi-pencil"></i></button>
       <button class="btn btn-sm btn-light text-danger" onclick="delPayment('${x.id}')"><i class="bi bi-trash"></i></button>`}</td></tr>`).join('')}
-    <tfoot><tr><td colspan="6">${r.length} payments</td><td class="num">${fmt2(r.reduce((s, x) => s + x.amount, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">Koi payment nahi.</div>';
+    <tfoot><tr><td colspan="6">${r.length} payments</td><td class="num">${fmt2(r.reduce((s, x) => s + x.amount, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">No payments in this period.</div>';
 };
 function paymentModal(id, vendorId) {
   const x = PY.list.find(p => p.id === id) || { vendorId: vendorId || '', date: today(), amount: '', method: 'Cash', reference: '', note: '' };
@@ -1143,12 +1148,12 @@ function paymentModal(id, vendorId) {
       ${field('yd', 'Date', inp('yd', x.date, 'date'), 'col-6')}${field('ya', 'Amount', inp('ya', x.amount, 'number', 'min="0"'), 'col-6')}
       ${field('ym', 'Method', sel('ym', csv(B.settings.Pay_Methods).filter(m => m !== 'Credit').concat(['Bank Transfer', 'Cheque']).filter((v, i, a) => a.indexOf(v) === i).map(m => opt(m, m, x.method)).join('')), 'col-6')}
       ${field('yr', 'Reference / Cheque #', inp('yr', x.reference), 'col-6')}${field('yn', 'Note', inp('yn', x.note))}</div>`,
-    onSave: async () => !!(await run('savePayment', { id, vendorId: val('yv'), date: val('yd'), amount: val('ya'), method: val('ym'), reference: val('yr'), note: val('yn') }, 'Payment save ho gayi.')) && (afterPayment(), true)
+    onSave: async () => !!(await run('savePayment', { id, vendorId: val('yv'), date: val('yd'), amount: val('ya'), method: val('ym'), reference: val('yr'), note: val('yn') }, 'Payment saved.')) && (afterPayment(), true)
   });
 }
 function afterPayment() { if (PAGE === 'payments') PAGES.payments(); else { renderPage(); if (LG.id) ledger(LG.id); } }
 async function delPayment(id) {
-  if (!await confirmBox('Payment delete karein?')) return;
+  if (!await confirmBox('Delete this payment?')) return;
   if (await run('deletePayment', { id }, 'Done.')) PAGES.payments();
 }
 
@@ -1168,7 +1173,7 @@ PAGES.expenses = async function () {
   $('eList').innerHTML = r.length ? `<table class="tbl"><tr><th>Date</th><th>Category</th><th>Paid to</th><th>Method</th>${B.branchId === 'ALL' ? '<th>Branch</th>' : ''}<th>Note</th><th class="num">Amount</th><th></th></tr>
     ${r.map(x => `<tr><td>${esc(x.date)}</td><td><span class="pill p-info">${esc(x.category)}</span></td><td>${esc(x.paidTo)}</td><td>${esc(x.method)}</td>${B.branchId === 'ALL' ? `<td>${esc(x.branch)}</td>` : ''}<td class="small">${esc(x.note)}</td><td class="num fw-bold">${fmt2(x.amount)}</td>
       <td class="text-end text-nowrap"><button class="btn btn-sm btn-light" onclick="expenseModal('${x.id}')"><i class="bi bi-pencil"></i></button><button class="btn btn-sm btn-light text-danger" onclick="delExpense('${x.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join('')}
-    <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 6 : 5}">${r.length} entries</td><td class="num">${fmt2(r.reduce((s, x) => s + x.amount, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">Koi expense nahi.</div>';
+    <tfoot><tr><td colspan="${B.branchId === 'ALL' ? 6 : 5}">${r.length} entries</td><td class="num">${fmt2(r.reduce((s, x) => s + x.amount, 0))}</td><td></td></tr></tfoot></table>` : '<div class="empty">No expenses in this period.</div>';
 };
 function expenseModal(id) {
   const x = EX.list.find(e => e.id === id) || { date: today(), category: '', amount: '', method: 'Cash', paidTo: '', note: '' };
@@ -1178,11 +1183,11 @@ function expenseModal(id) {
       ${field('xc', 'Category', sel('xc', '<option value="">-- Category --</option>' + csv(B.settings.Expense_Categories).map(c => opt(c, c, x.category)).join('')), 'col-6')}
       ${field('xm', 'Method', sel('xm', csv(B.settings.Pay_Methods).filter(m => m !== 'Credit').map(m => opt(m, m, x.method)).join('')), 'col-6')}
       ${field('xp', 'Paid to', inp('xp', x.paidTo))}${field('xn', 'Note', inp('xn', x.note))}</div>`,
-    onSave: async () => !!(await run('saveExpense', { id, date: val('xd'), amount: val('xa'), category: val('xc'), method: val('xm'), paidTo: val('xp'), note: val('xn') }, 'Expense save ho gaya.')) && (PAGES.expenses(), true)
+    onSave: async () => !!(await run('saveExpense', { id, date: val('xd'), amount: val('xa'), category: val('xc'), method: val('xm'), paidTo: val('xp'), note: val('xn') }, 'Expense saved.')) && (PAGES.expenses(), true)
   });
 }
 async function delExpense(id) {
-  if (!await confirmBox('Expense delete karein?')) return;
+  if (!await confirmBox('Delete this expense?')) return;
   if (await run('deleteExpense', { id }, 'Done.')) PAGES.expenses();
 }
 
@@ -1239,6 +1244,87 @@ PAGES.stockreport = async function () {
     <tfoot><tr><td colspan="9">Total stock value</td><td class="num">${fmt2(r.reduce((s, m) => s + m.value, 0))}</td></tr></tfoot></table>`;
 };
 
+/* ================================================================ PROFIT & LOSS */
+let PL = { from: '', to: '' };
+PAGES.pnl = async function () {
+  PL.from = PL.from || monthStart(); PL.to = PL.to || today();
+  $('content').innerHTML = `<div class="cardx mb-3"><div class="hd toolbar">
+    <div><label class="form-label">From</label><input type="date" id="lF" class="form-control form-control-sm" value="${PL.from}"></div>
+    <div><label class="form-label">To</label><input type="date" id="lT" class="form-control form-control-sm" value="${PL.to}"></div>
+    <button class="btn btn-sm btn-dark" onclick="PL.from=val('lF');PL.to=val('lT');PAGES.pnl()"><i class="bi bi-funnel"></i> Show</button>
+    <div class="btn-group btn-group-sm"><button class="btn btn-light" onclick="PL.from=PL.to=today();PAGES.pnl()">Today</button><button class="btn btn-light" onclick="PL.from=monthStart();PL.to=today();PAGES.pnl()">This month</button></div>
+    <button class="btn btn-sm btn-outline-dark ms-auto" onclick="printDoc('Profit & Loss ' + PL.from + ' to ' + PL.to + ' (' + $('branchSel').selectedOptions[0].text + ')', $('plBody').innerHTML)"><i class="bi bi-printer"></i> Print</button>
+  </div></div><div id="plBody"><div class="cardx"><div class="empty">Loading…</div></div></div>`;
+  const r = await run('getReport', { from: PL.from, to: PL.to });
+  if (!r || PAGE !== 'pnl') return;
+  const netRev = r.netSalesExTax, nm = netRev ? Math.round(r.netProfit / netRev * 1000) / 10 : 0;
+  const row = (label, amt, cls) => `<tr class="${cls || ''}"><td>${label}</td><td class="num">${amt}</td></tr>`;
+  const head = t => `<tr><td colspan="2" class="fw-bold text-brand pt-3">${t}</td></tr>`;
+  $('plBody').innerHTML = `<div class="row g-3 mb-3">
+      <div class="col-6 col-xl-3">${kpi('Net Revenue', money(netRev), 'cash-stack', 'ic-o')}</div>
+      <div class="col-6 col-xl-3">${kpi('Gross Profit', money(r.grossProfit) + ` <small class="text-mut">${r.grossMargin}%</small>`, 'graph-up-arrow', 'ic-g')}</div>
+      <div class="col-6 col-xl-3">${kpi('Expenses', money(r.expenses), 'wallet2', 'ic-r')}</div>
+      <div class="col-6 col-xl-3">${kpi('Net Profit', money(r.netProfit) + ` <small class="text-mut">${nm}%</small>`, 'trophy', r.netProfit >= 0 ? 'ic-g' : 'ic-r')}</div></div>
+    <div class="cardx" style="max-width:760px"><div class="hd"><h6>Profit &amp; Loss Statement</h6><span class="hint ms-auto">${esc(PL.from)} to ${esc(PL.to)} · ${esc($('branchSel').selectedOptions[0].text)}</span></div>
+    <div class="tw"><table class="tbl">
+      ${head('Revenue')}${row('Gross sales', fmt2(r.grossSales))}${row('Less: discounts', neg(r.discount))}${row('Sales including tax', fmt2(r.sales))}${row('Less: tax collected', neg(r.tax))}
+      ${row('<b>Net revenue</b>', '<b>' + fmt2(netRev) + '</b>')}
+      ${head('Cost of sales')}${row('Recipe cost of items sold (weighted average)', neg(r.cost))}
+      ${row('<b>Gross profit</b> <span class="text-mut small">(' + r.grossMargin + '% margin)</span>', '<b>' + fmt2(r.grossProfit) + '</b>')}
+      ${head('Operating expenses')}${r.expenseCats.length ? r.expenseCats.map(e => row(esc(e.name), neg(e.amount))).join('') : row('<span class="text-mut">No expenses</span>', fmt2(0))}
+      ${row('Wastage and stock count loss', neg(r.wastage))}
+      ${row('<b>Total expenses</b>', '<b>' + neg(r.expenses + r.wastage) + '</b>')}
+      <tfoot><tr><td>Net profit <span class="small">(${nm}% of net revenue)</span></td><td class="num ${r.netProfit < 0 ? 'text-danger' : 'text-success'}">${money(r.netProfit)}</td></tr></tfoot>
+    </table></div>
+    <div class="bd hint">Paid orders only. Recipe cost is taken from each order at the time of payment, using the weighted average purchase rate of the branch. Purchases of stock are not expenses: they become inventory and turn into cost only when sold or wasted.</div></div>`;
+};
+
+/* ================================================================ BALANCE SHEET */
+let BS = { asOf: '' };
+PAGES.bs = async function () {
+  BS.asOf = BS.asOf || today();
+  $('content').innerHTML = `<div class="cardx mb-3"><div class="hd toolbar">
+    <div><label class="form-label">As on</label><input type="date" id="bsD" class="form-control form-control-sm" value="${BS.asOf}"></div>
+    <button class="btn btn-sm btn-dark" onclick="BS.asOf=val('bsD');PAGES.bs()"><i class="bi bi-funnel"></i> Show</button>
+    <span class="hint">Whole business (all branches)</span>
+    ${can('admin') ? `<button class="btn btn-sm btn-outline-primary ms-auto" onclick="capitalModal()"><i class="bi bi-plus-lg"></i> Capital / Drawing</button>` : ''}
+    <button class="btn btn-sm btn-outline-dark ${can('admin') ? '' : 'ms-auto'}" onclick="printDoc('Balance Sheet as on ' + BS.asOf, $('bsBody').innerHTML)"><i class="bi bi-printer"></i> Print</button>
+  </div></div><div id="bsBody"><div class="cardx"><div class="empty">Loading…</div></div></div><div id="capBox" class="mt-3"></div>`;
+  const r = await run('getBalanceSheet', { asOf: BS.asOf });
+  if (!r || PAGE !== 'bs') return;
+  const sec = (title, rows, total) => `<table class="tbl"><tr><th>${title}</th><th class="num">Amount</th></tr>${rows.map(x => `<tr><td>${esc(x.name)}</td><td class="num ${x.amount < 0 ? 'text-danger' : ''}">${fmt2(x.amount)}</td></tr>`).join('')}<tfoot><tr><td>Total ${title.toLowerCase()}</td><td class="num">${fmt2(total)}</td></tr></tfoot></table>`;
+  const ok = Math.abs(r.totalAssets - r.totalLiabilities - r.totalEquity) < 0.05;
+  $('bsBody').innerHTML = `<div class="row g-3">
+    <div class="col-lg-6"><div class="cardx h-100"><div class="hd"><h6>Assets</h6></div><div class="tw">${sec('Assets', r.assets, r.totalAssets)}</div></div></div>
+    <div class="col-lg-6"><div class="cardx mb-3"><div class="hd"><h6>Liabilities</h6></div><div class="tw">${sec('Liabilities', r.liabilities, r.totalLiabilities)}</div></div>
+      <div class="cardx"><div class="hd"><h6>Owner's Equity</h6></div><div class="tw">${sec('Equity', r.equity, r.totalEquity)}</div></div></div>
+    <div class="col-12"><div class="cardx"><div class="bd d-flex flex-wrap gap-4 align-items-center">
+      <div><div class="t text-mut small">Total assets</div><div class="fs-5 fw-bold">${money(r.totalAssets)}</div></div>
+      <div><div class="t text-mut small">Liabilities + equity</div><div class="fs-5 fw-bold">${money(r.totalLiabilities + r.totalEquity)}</div></div>
+      <span class="pill ${ok ? 'p-ok' : 'p-bad'}">${ok ? 'Balanced' : 'Not balanced'}</span>
+      <div class="hint flex-fill">Cash and bank are worked out from opening balances (Settings), sales, vendor payments, expenses and capital entries. Payment method "Cash" counts as cash; Card, Online, Bank Transfer and Cheque count as bank; "Credit" sales are customer receivable.</div></div></div></div></div>`;
+  if (can('accounts')) {
+    const list = await run('getCapital');
+    if (!list || PAGE !== 'bs') return;
+    $('capBox').innerHTML = `<div class="cardx"><div class="hd"><h6>Capital &amp; Drawings</h6><span class="hint">Money the owner puts in (capital) or takes out (drawings)</span></div><div class="tw">${list.length ? `<table class="tbl"><tr><th>Date</th><th>Type</th><th>Method</th><th>Note</th><th class="num">Amount</th><th></th></tr>
+      ${list.map(x => `<tr><td>${esc(x.date)}</td><td><span class="pill ${x.type === 'Capital' ? 'p-ok' : 'p-warn'}">${esc(x.type)}</span></td><td>${esc(x.method)}</td><td class="small">${esc(x.note)}</td><td class="num">${fmt2(x.amount)}</td>
+      <td class="text-end">${can('admin') ? `<button class="btn btn-sm btn-light text-danger" onclick="delCapital('${x.id}')"><i class="bi bi-trash"></i></button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No capital entries.</div>'}</div></div>`;
+  }
+};
+function capitalModal() {
+  modal({
+    title: 'Capital / Drawing',
+    body: `<div class="row g-3">${field('cT', 'Type', sel('cT', opt('Capital', 'Capital (owner puts money in)') + opt('Drawing', 'Drawing (owner takes money out)')), 'col-12')}
+      ${field('cD', 'Date', inp('cD', today(), 'date'), 'col-6')}${field('cA', 'Amount', inp('cA', '', 'number', 'min="0"'), 'col-6')}
+      ${field('cM', 'Cash or bank', sel('cM', opt('Cash', 'Cash') + opt('Bank', 'Bank')), 'col-6')}${field('cN', 'Note', inp('cN', ''), 'col-6')}</div>`,
+    onSave: async () => !!(await run('saveCapital', { type: val('cT'), date: val('cD'), amount: val('cA'), method: val('cM'), note: val('cN') }, 'Entry saved.')) && (PAGES.bs(), true)
+  });
+}
+async function delCapital(id) {
+  if (!await confirmBox('Delete this entry?')) return;
+  if (await run('deleteCapital', { id }, 'Deleted.')) PAGES.bs();
+}
+
 /* ================================================================ SETTINGS */
 let STAB = 'general';
 PAGES.settings = function () {
@@ -1252,24 +1338,25 @@ function setGeneral() {
   $('sBody').innerHTML = `<div class="cardx"><div class="bd"><div class="row g-3">
     ${f('Business_Name', 'Business name', 'col-md-6')}${f('Currency', 'Currency symbol', 'col-md-3')}${f('Tax_Percent', 'Tax % (0 = no tax)', 'col-md-3', 'number')}
     ${f('Receipt_Footer', 'Receipt footer', 'col-md-6')}
-    ${field('s_Allow_Negative_Stock', 'Stock kam ho tab bhi sale allow?', sel('s_Allow_Negative_Stock', opt('No', 'No (recommended)', s.Allow_Negative_Stock) + opt('Yes', 'Yes', s.Allow_Negative_Stock)), 'col-md-3')}
+    ${field('s_Allow_Negative_Stock', 'Allow sales when stock is short?', sel('s_Allow_Negative_Stock', opt('No', 'No (recommended)', s.Allow_Negative_Stock) + opt('Yes', 'Yes', s.Allow_Negative_Stock)), 'col-md-3')}
     ${f('Default_Reorder_Level', 'Default reorder level', 'col-md-3', 'number')}
-    ${f('Order_Types', 'Order types (comma se alag)', 'col-md-6')}${f('Pay_Methods', 'Payment methods (comma se alag)', 'col-md-6')}
-    ${f('Expense_Categories', 'Expense categories (comma se alag)', 'col-12')}
-    <div class="col-md-3"><label class="form-label">Receipt paper (is device par)</label><select class="form-select" onchange="localStorage.setItem('rpos_paper',this.value)">${opt('80', '80 mm', localStorage.getItem('rpos_paper') || '80')}${opt('58', '58 mm', localStorage.getItem('rpos_paper') || '80')}</select></div>
+    ${f('Order_Types', 'Order types (comma separated)', 'col-md-6')}${f('Pay_Methods', 'Payment methods (comma separated)', 'col-md-6')}
+    ${f('Expense_Categories', 'Expense categories (comma separated)', 'col-12')}
+    ${f('Opening_Cash', 'Opening cash in hand (on start date, for Balance Sheet)', 'col-md-4', 'number')}${f('Opening_Bank', 'Opening bank balance (on start date)', 'col-md-4', 'number')}
+    <div class="col-md-3"><label class="form-label">Receipt paper (this device)</label><select class="form-select" onchange="localStorage.setItem('rpos_paper',this.value)">${opt('80', '80 mm', localStorage.getItem('rpos_paper') || '80')}${opt('58', '58 mm', localStorage.getItem('rpos_paper') || '80')}</select></div>
     <div class="col-12"><button class="btn btn-brand" onclick="saveSettings()"><i class="bi bi-check2"></i> Save Settings</button></div></div></div></div>`;
 }
 async function saveSettings() {
   const p = {};
   Object.keys(B.settings).forEach(k => { if ($('s_' + k)) p[k] = val('s_' + k); });
-  if (await run('saveSettings', p, 'Settings save ho gayi.')) PAGES.settings();
+  if (await run('saveSettings', p, 'Settings saved.')) PAGES.settings();
 }
 function setBranches() {
   $('sBody').innerHTML = `<div class="cardx"><div class="hd"><h6>Branches</h6><button class="btn btn-sm btn-brand ms-auto" onclick="branchModal()"><i class="bi bi-plus-lg"></i> New Branch</button></div>
     <div class="tw"><table class="tbl"><tr><th>Code</th><th>Name</th><th>Address</th><th>Phone</th><th>Status</th><th></th></tr>
     ${B.branches.map(b => `<tr><td class="fw-bold">${esc(b.code)}</td><td>${esc(b.name)}</td><td>${esc(b.address)}</td><td>${esc(b.phone)}</td><td>${b.active ? '<span class="pill p-ok">Active</span>' : '<span class="pill p-mut">Inactive</span>'}</td>
       <td class="text-end"><button class="btn btn-sm btn-light" onclick="branchModal('${b.id}')"><i class="bi bi-pencil"></i></button></td></tr>`).join('')}</table></div>
-    <div class="bd hint">Har branch ka stock, orders, purchases aur expenses alag hain. Menu, recipes aur vendors sab branches ke liye common hain. Order number branch code se banta hai (misal MAIN-1001).</div></div>`;
+    <div class="bd hint">Each branch has its own stock, orders, purchases and expenses. Menu, recipes and vendors are shared by all branches. Order numbers start with the branch code (for example MAIN-1001).</div></div>`;
 }
 function branchModal(id) {
   const b = B.branches.find(x => x.id === id) || { code: '', name: '', address: '', phone: '', active: true };
@@ -1278,7 +1365,7 @@ function branchModal(id) {
     body: `<div class="row g-3">${field('brC', 'Code (short, e.g. DHA)', inp('brC', b.code), 'col-4')}${field('brN', 'Branch name', inp('brN', b.name), 'col-8')}
       ${field('brA', 'Address', inp('brA', b.address))}${field('brP', 'Phone', inp('brP', b.phone), 'col-6')}
       ${field('brS', 'Status', sel('brS', opt('1', 'Active', b.active ? '1' : '0') + opt('0', 'Inactive', b.active ? '1' : '0')), 'col-6')}</div>`,
-    onSave: async () => !!(await run('saveBranch', { id, code: val('brC'), name: val('brN'), address: val('brA'), phone: val('brP'), active: val('brS') === '1' }, 'Branch save ho gayi.')) && (PAGES.settings(), true)
+    onSave: async () => !!(await run('saveBranch', { id, code: val('brC'), name: val('brN'), address: val('brA'), phone: val('brP'), active: val('brS') === '1' }, 'Branch saved.')) && (PAGES.settings(), true)
   });
 }
 function setUsers() {
@@ -1287,18 +1374,18 @@ function setUsers() {
     <div class="tw"><table class="tbl"><tr><th>Username</th><th>Name</th><th>Role</th><th>Branch</th><th>Status</th><th></th></tr>
     ${B.users.map(u => `<tr><td class="fw-bold">${esc(u.username)}</td><td>${esc(u.name)}</td><td><span class="pill p-info">${esc(u.role)}</span></td><td>${esc(br(u.branchId))}</td>
       <td>${u.active ? '<span class="pill p-ok">Active</span>' : '<span class="pill p-mut">Inactive</span>'}</td><td class="text-end"><button class="btn btn-sm btn-light" onclick="userModal('${u.id}')"><i class="bi bi-pencil"></i></button></td></tr>`).join('')}</table></div>
-    <div class="bd hint"><b>Admin</b>: sab kuch · <b>Manager</b>: POS, cashier, stock, purchases, accounts, reports · <b>Cashier</b>: POS, payment, orders · <b>Order Taker</b>: sirf order lena.</div></div>`;
+    <div class="bd hint"><b>Admin</b>: everything · <b>Manager</b>: POS, cashier, stock, purchases, accounts, reports · <b>Cashier</b>: POS, payments, orders · <b>Order Taker</b>: take orders only.</div></div>`;
 }
 function userModal(id) {
   const u = B.users.find(x => x.id === id) || { username: '', name: '', role: 'Cashier', branchId: B.branchId === 'ALL' ? '' : B.branchId, active: true };
   modal({
     title: id ? 'Edit User' : 'New User',
     body: `<div class="row g-3">${field('uU', 'Username', inp('uU', u.username, 'text', 'autocapitalize="none"'), 'col-6')}${field('uN', 'Full name', inp('uN', u.name), 'col-6')}
-      ${field('uP', id ? 'New password (khali chhorein to same rahega)' : 'Password', inp('uP', '', 'password'), 'col-12')}
+      ${field('uP', id ? 'New password (leave empty to keep the current one)' : 'Password', inp('uP', '', 'password'), 'col-12')}
       ${field('uR', 'Role', sel('uR', B.roles.map(r => opt(r, r, u.role)).join('')), 'col-6')}
       ${field('uB', 'Branch', sel('uB', opt('', 'All branches (Admin/Manager)', u.branchId) + B.branches.map(b => opt(b.id, b.name, u.branchId)).join('')), 'col-6')}
       ${field('uS', 'Status', sel('uS', opt('1', 'Active', u.active ? '1' : '0') + opt('0', 'Inactive', u.active ? '1' : '0')), 'col-6')}</div>`,
-    onSave: async () => !!(await run('saveUser', { id, username: val('uU'), name: val('uN'), password: $('uP').value, role: val('uR'), userBranch: val('uB'), active: val('uS') === '1' }, 'User save ho gaya.')) && (PAGES.settings(), true)
+    onSave: async () => !!(await run('saveUser', { id, username: val('uU'), name: val('uN'), password: $('uP').value, role: val('uR'), userBranch: val('uB'), active: val('uS') === '1' }, 'User saved.')) && (PAGES.settings(), true)
   });
 }
 function setUnits() {
@@ -1313,33 +1400,132 @@ function unitModal(id) {
   modal({
     title: id ? 'Edit Unit' : 'New Unit',
     body: `<div class="row g-3">${field('unN', 'Unit name (e.g. BOX, TRAY)', inp('unN', u.name), 'col-6')}
-      ${field('unB', 'Base unit', sel('unB', opt('', '(Yeh khud base unit hai)', u.base === u.name ? '' : u.base) + bases.map(b => opt(b.name, b.name, u.base)).join('')), 'col-6')}
+      ${field('unB', 'Base unit', sel('unB', opt('', '(This is a base unit)', u.base === u.name ? '' : u.base) + bases.map(b => opt(b.name, b.name, u.base)).join('')), 'col-6')}
       ${field('unF', 'Factor: 1 unit = ? base units', inp('unF', u.factor, 'number', 'min="0" step="any"'), 'col-6')}
-      <div class="col-12 hint">Misal: TRAY of eggs → base PCS, factor 30.</div></div>`,
-    onSave: async () => !!(await run('saveUnit', { id, name: val('unN'), base: val('unB'), factor: val('unF') }, 'Unit save ho gaya.')) && (PAGES.settings(), true)
+      <div class="col-12 hint">Example: TRAY of eggs → base PCS, factor 30.</div></div>`,
+    onSave: async () => !!(await run('saveUnit', { id, name: val('unN'), base: val('unB'), factor: val('unF') }, 'Unit saved.')) && (PAGES.settings(), true)
   });
 }
 async function delUnit(id) {
-  if (!await confirmBox('Unit delete karein?')) return;
+  if (!await confirmBox('Delete this unit?')) return;
   if (await run('deleteUnit', { id }, 'Done.')) PAGES.settings();
 }
 function setImport() {
-  $('sBody').innerHTML = `<div class="cardx"><div class="bd"><h6 class="fw-bold">Purane system (v2) se data import</h6>
-    <p class="text-mut small">Purani Google Sheet ka ID paste karein (URL mein <code>/d/</code> ke baad wala hissa). Units, raw materials (current stock opening ke tor par <b>${esc((B.branches.find(b => b.id === B.branchId) || {}).name || '')}</b> mein), menu items, recipes, deals, users aur vendor names copy ho jayenge. Purani sheet change nahi hogi. Yeh sirf khali system mein chalta hai.</p>
+  $('sBody').innerHTML = `<div class="cardx"><div class="bd"><h6 class="fw-bold">Import data from the old system (v2)</h6>
+    <p class="text-mut small">Paste the ID of the old Google Sheet (the part of its URL after <code>/d/</code>). Units, raw materials (current stock becomes opening stock of <b>${esc((B.branches.find(b => b.id === B.branchId) || {}).name || '')}</b>), menu items, recipes, deals, users and vendor names are copied. The old sheet is not changed. This works only on an empty system.</p>
     <div class="d-flex gap-2"><input id="oldId" class="form-control" placeholder="Old spreadsheet ID"><button class="btn btn-brand text-nowrap" onclick="importOld()"><i class="bi bi-cloud-download"></i> Import</button></div></div></div>`;
 }
 async function importOld() {
-  if (!val('oldId')) return toast('Spreadsheet ID likhein.', 'warning');
+  if (!val('oldId')) return toast('Enter the spreadsheet ID.', 'warning');
   const r = await run('importOld', { spreadsheetId: val('oldId') });
-  if (r) toast('Import ho gaya: ' + Object.keys(r.imported).map(k => r.imported[k] + ' ' + k).join(', '));
+  if (r) toast('Imported: ' + Object.keys(r.imported).map(k => r.imported[k] + ' ' + k).join(', '));
 }
 function openPassword() {
   modal({
     title: 'Change Password',
     body: `<div class="row g-3">${field('cpO', 'Current password', inp('cpO', '', 'password'))}${field('cpN', 'New password', inp('cpN', '', 'password'))}</div>`,
-    onSave: async () => !!(await run('changePassword', { oldPassword: $('cpO').value, newPassword: $('cpN').value }, 'Password change ho gaya.'))
+    onSave: async () => !!(await run('changePassword', { oldPassword: $('cpO').value, newPassword: $('cpN').value }, 'Password changed.'))
   });
 }
+
+/* ================================================================ HELP & USER GUIDE */
+const HELP = [
+  ['start', 'Getting started', `
+    <ol>
+      <li><b>Sign in</b> as <code>admin</code>. On a new system the password is <code>admin123</code>; change it at once with the key button at the bottom of the left menu.</li>
+      <li><b>Settings → General</b>: business name, currency, tax %, receipt footer, order types, payment methods, expense categories, and the opening cash and bank balance on the day you start.</li>
+      <li><b>Settings → Branches</b>: rename "Main Branch" and add your other branches.</li>
+      <li><b>Settings → Users</b>: create a login for every staff member and give each one a role and a branch.</li>
+      <li><b>Menu &amp; Recipes → Standard Recipe Library</b>: import the dishes you sell. Then open each item and set your own quantities and prices.</li>
+      <li><b>Vendors &amp; Ledger</b>: add your suppliers with any amount you already owe them (opening balance).</li>
+      <li><b>Purchases</b>: enter your first purchase bill, or use <b>Stock → Opening Stock</b> for stock you already have.</li>
+      <li>Start selling from <b>POS / New Order</b>.</li>
+    </ol>`],
+  ['branches', 'How branches work', `
+    <ul>
+      <li>Each branch has its <b>own stock, orders, purchase bills, expenses and order numbers</b> (MAIN-1001, DHA-1001 …).</li>
+      <li>The <b>menu, recipes, deals, raw material list, vendors and units are shared</b> by all branches, so a recipe change applies everywhere.</li>
+      <li>The <b>branch selector at the top</b> decides which branch you are working in. Admins (and managers without a fixed branch) can switch it; everyone else is locked to their own branch.</li>
+      <li>Reports can show one branch or <b>All Branches</b>. The Balance Sheet is always for the whole business.</li>
+      <li>Move stock between branches with <b>Stock → Transfer</b>. It leaves the sending branch and arrives in the other branch at the same cost.</li>
+      <li>Add a branch: <b>Settings → Branches → New Branch</b> (short code + name). A branch you stop using can be made Inactive; its history stays.</li>
+    </ul>`],
+  ['users', 'Users and roles', `
+    <p>Create users in <b>Settings → Users → New User</b> (Admin only). Choose a username, password, role and branch.</p>
+    <table class="tbl mb-2"><tr><th>Role</th><th>Can use</th></tr>
+      <tr><td><b>Admin</b></td><td>Everything in all branches, including Menu &amp; Recipes, Settings, users and the Balance Sheet entries.</td></tr>
+      <tr><td><b>Manager</b></td><td>POS, Cashier, Orders, Stock, Purchases, Vendors, Payments, Expenses and Reports. With a branch set, only that branch.</td></tr>
+      <tr><td><b>Cashier</b></td><td>POS, Cashier (take payments, cancel pending orders) and Orders History of their branch.</td></tr>
+      <tr><td><b>Order Taker</b></td><td>POS only: takes orders and sends them to the cashier.</td></tr></table>
+    <ul><li>Forgot a password? The admin opens the user, types a new password and saves.</li>
+      <li>Someone leaves: set the user to <b>Inactive</b>. Their old orders keep their name.</li>
+      <li>Passwords are stored encrypted (hashed). A login lasts 6 hours of inactivity.</li></ul>`],
+  ['daily', 'Daily work: orders and payments', `
+    <ol>
+      <li><b>POS</b>: pick Dine-In, Takeaway or Delivery, add the table or customer, tap items. Tiles show <span class="pill p-bad">OUT</span> or "3 left" from the current stock.</li>
+      <li><b>Send to Cashier</b> creates a pending order (stock is reserved, not yet deducted). Cashiers and above can press <b>Pay Now</b> to do it in one step.</li>
+      <li><b>Cashier</b>: open the order, enter a discount (Rs or %), choose the payment method, type the amount received; change is shown. Confirm to print the receipt.</li>
+      <li>On payment, every recipe in the order is <b>deducted from the branch stock</b> and the order's cost is saved.</li>
+      <li>Wrong order after payment? <b>Orders History → open order → Void</b> (Manager/Admin). The stock comes back and the sale leaves the reports.</li>
+    </ol>`],
+  ['stock', 'Stock and the weighted average cost', `
+    <p>Every raw material has one <b>stock unit</b> (GRM, ML or PCS is best). You can buy in KG, L, DZN or your own units; the system converts.</p>
+    <div class="cardx bd mb-2" style="background:#fff7ed"><b>Weighted average cost formula</b><br>
+      New average cost = (current stock × current average cost + purchased quantity × purchase rate) ÷ (current stock + purchased quantity)<br>
+      <span class="hint">Example: 10 KG chicken at 800/KG in stock, buy 5 KG at 860/KG → (10×800 + 5×860) ÷ 15 = 820/KG.</span></div>
+    <ul>
+      <li>Each branch keeps its own average cost. Sales, wastage and transfers go out at the current average; they do not change it.</li>
+      <li><b>Wastage</b>: spoiled or damaged stock. <b>Stock Count</b>: enter what you physically counted; the difference is recorded. <b>Opening Stock</b>: stock you already had when starting.</li>
+      <li><b>Reorder level</b> on each material drives the Low Stock list on the dashboard.</li>
+      <li>Stock can never go below zero unless you turn on "Allow sales when stock is short" in Settings.</li>
+      <li><b>Stock Movements</b> shows every change with user and time. <b>Stock Report</b> gives opening, purchased, sold, wasted and closing stock for any dates.</li>
+    </ul>`],
+  ['recipes', 'Recipes, items and deals', `
+    <ul>
+      <li>A menu item's <b>recipe</b> lists the raw material for <b>one serving</b>. Quantities can be in any matching unit (for example 0.15 KG or 150 GRM).</li>
+      <li>The item form shows the <b>recipe cost</b> and <b>margin</b> using the selected branch's average cost.</li>
+      <li>Use the copy button to make a variant (for example Large from Regular) and adjust it.</li>
+      <li><b>Deals</b> are made of menu items; selling a deal deducts the recipe of every item inside it.</li>
+      <li>Items or deals with sales history are made Inactive instead of deleted, so old reports stay correct.</li>
+    </ul>`],
+  ['accounts', 'Vendors, ledger, payments and expenses', `
+    <ul>
+      <li><b>Purchase bill</b>: vendor, bill number, date and lines (material, quantity, unit, amount). Stock goes into the selected branch. "Paid now" records a payment with the bill; the rest stays payable.</li>
+      <li><b>Vendor ledger</b>: opening balance, bills (credit) and payments (debit) with a running balance. Filter by dates and print it for the vendor.</li>
+      <li><b>Vendor Payments</b>: pay any amount by cash, bank transfer or cheque at any time.</li>
+      <li><b>Expenses</b>: salaries, rent, bills and other running costs of a branch. They reduce net profit.</li>
+      <li>Editing or deleting a bill safely reverses its stock; it is blocked if that stock has already been used.</li>
+    </ul>`],
+  ['reports', 'Reports: P&amp;L and Balance Sheet', `
+    <ul>
+      <li><b>Sales Report</b>: sales, payment methods, order types, item-wise and day-wise sales.</li>
+      <li><b>Profit &amp; Loss</b>: net revenue − recipe cost = gross profit; − expenses and wastage = net profit. Per branch or all branches, any dates.</li>
+      <li><b>Balance Sheet</b> (whole business, as on a date): Cash, Bank, customer receivable and Inventory on one side; vendor payables, tax payable and owner's equity on the other. It must show <span class="pill p-ok">Balanced</span>.</li>
+      <li>For a correct balance sheet set <b>Opening cash / bank</b> in Settings once, and record money the owner adds or takes with <b>Balance Sheet → Capital / Drawing</b>.</li>
+      <li>Every report has a <b>Print</b> button.</li>
+    </ul>`],
+  ['changes', 'Making changes', `
+    <table class="tbl"><tr><th>I want to change…</th><th>Where</th></tr>
+      <tr><td>Prices, recipes, categories</td><td>Menu &amp; Recipes → edit item</td></tr>
+      <tr><td>Tax, currency, receipt text, payment methods, order types, expense categories</td><td>Settings → General</td></tr>
+      <tr><td>New unit (TRAY, BOX, CARTON)</td><td>Settings → Units</td></tr>
+      <tr><td>Staff logins and roles</td><td>Settings → Users</td></tr>
+      <tr><td>Branch name, address, phone on receipt</td><td>Settings → Branches</td></tr>
+      <tr><td>Receipt paper size 80 / 58 mm</td><td>Settings → General (saved per device)</td></tr></table>
+    <p class="mt-2"><b>Data</b> lives in the Google Sheet (one tab per table: Orders, Materials, Stock_Moves …). Do not delete rows there by hand; use the app so stock and ledgers stay correct. Google Sheets keeps version history (File → Version history) as a backup.</p>
+    <p><b>Code changes</b>: open the Sheet → Extensions → Apps Script, edit <code>Code.gs</code> or <code>Index</code>, save, then Deploy → Manage deployments → Edit → New version → Deploy. The web address stays the same.</p>`],
+  ['devices', 'Mobile, tablet and desktop', `
+    <ul>
+      <li>The system is a web app: open the same link in Chrome on any phone, tablet or computer. No install needed.</li>
+      <li>On a phone, use the ☰ button for the menu; on POS the orange bar at the bottom shows the cart.</li>
+      <li>Add it to the home screen (Chrome menu → Add to Home screen) to open it like an app.</li>
+      <li>Receipts print through the browser's print dialog to any connected receipt printer.</li>
+    </ul>`]
+];
+PAGES.help = function () {
+  $('content').innerHTML = `<div class="chips mb-3">${HELP.map(h => `<button class="chip" onclick="document.getElementById('h-${h[0]}').scrollIntoView({behavior:'smooth'})">${h[1]}</button>`).join('')}</div>
+    <div class="row g-3">${HELP.map(h => `<div class="col-xl-6" id="h-${h[0]}"><div class="cardx h-100"><div class="hd"><h6>${h[1]}</h6></div><div class="bd help">${h[2]}</div></div></div>`).join('')}</div>`;
+};
 
 /* ================================================================ START */
 (async function start() {

@@ -36,6 +36,7 @@ const seed = `<script>(function () {
   const A = BACKEND;
   A.setup();
   const t = A.login('admin', 'admin123').token;
+  A.api(t, 'saveSettings', { Opening_Cash: '150000', Opening_Bank: '50000' });
   const lib = A.api(t, 'getLibrary', {});
   const b = A.api(t, 'importLibrary', { items: lib.items.map(i => i.name), deals: lib.deals.map(d => d.name) }).boot;
   const v = A.api(t, 'saveVendor', { name: 'City Wholesale', phone: '0300-0000000', opening: 15000 }).id;
