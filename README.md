@@ -1,3 +1,78 @@
-# Restaurant POS
+# Restaurant POS & ERP (v3)
 
-Google Apps Script + Google Sheets restaurant POS (v2).
+Google Apps Script web app with Google Sheets as the database. Multi-branch restaurant POS with
+raw-material inventory, recipes (BOM), vendors, vendor ledger, payments, expenses and reports.
+
+![POS](docs/screenshots/09-pos.png)
+
+## Modules
+
+| Module | What it does |
+|---|---|
+| **POS / New Order** | Item and deal tiles by category, search, Dine-In / Takeaway / Delivery, table, customer, kitchen note. "Send to Cashier" or "Pay Now". Tiles show how many portions the current stock can make (OUT / "3 left"). |
+| **Cashier** | Pending orders of the branch, discount (Rs or %), tax, payment method (Cash / Card / Online / Credit), received amount and change, receipt print (80 / 58 mm, Android print bridge supported). |
+| **Orders History** | Date / status filter, view, reprint, **Void** a paid order (stock comes back). |
+| **Stock / Raw Material** | Per-branch stock, average cost, value, low-stock alert by reorder level. Wastage, physical stock count, opening stock, **branch-to-branch transfer**. |
+| **Purchases (Stock In)** | Purchase bills with many lines. Buy in KG / L / DZN, stock is kept in GRM / ML / PCS. Weighted average cost. Optional "paid now" amount goes into the vendor ledger. Edit / delete reverse the stock safely. |
+| **Stock Movements** | Every stock change (purchase, sale, wastage, count, opening, transfer) with rate, value and user. |
+| **Menu & Recipes** | Items with recipe lines in any compatible unit (e.g. 0.2 KG chicken). Recipe cost and margin per branch. Deals made of items. Copy an item to make a variant. |
+| **Standard Recipe Library** | 29 ready recipes (burgers, shawarma, pizza S/M/L, biryani, karahi, BBQ, naan, chai, drinks, sides) + 3 deals. One click import creates the missing raw materials; then change quantities / prices to your own. |
+| **Vendors & Ledger** | Vendor master with opening balance. Ledger with bills (credit), payments (debit) and running balance, date range, print. |
+| **Vendor Payments** | Cash / bank / cheque payments with reference. |
+| **Expenses** | Branch expenses by category. |
+| **Sales & Profit** | Net sales, discount, tax, recipe cost (COGS), gross profit, expenses, wastage, net profit, payment methods, order types, item-wise and day-wise sales. Per branch or **All Branches**. |
+| **Stock Report** | Opening, purchased, transfer in, sold (by recipes), wastage, count adjustment, transfer out, closing and value for any date range. |
+| **Settings** | Business name, currency, tax %, receipt footer, order types, payment methods, expense categories, allow negative stock; Branches; Users; Units; import from the old v2 sheet. |
+
+### How stock works
+* Every raw material has a **stock unit** (GRM, ML, PCS …). Purchases can be in bigger units (KG, L, DZN, or your own like TRAY = 30 PCS).
+* When an order is **paid**, the recipe of every item (and every item inside a deal) is deducted from **that branch's** stock, and the order stores its real cost.
+* Orders cannot make stock negative (unless *Allow negative stock* is turned on). Pending orders reserve stock, so two cashiers cannot sell the same last bun.
+* All stock changes are written to `Stock_Moves`, so reports for any past date range are exact.
+
+### Roles
+| Role | Access |
+|---|---|
+| Admin | Everything, all branches |
+| Manager | POS, cashier, orders, stock, purchases, accounts, reports (own branch, or all if no branch set) |
+| Cashier | POS, cashier, orders (own branch) |
+| Order Taker | POS only (own branch) |
+
+Passwords are stored as SHA-256 hashes. Each login gets a session token (6 hours, renewed on use) and every server call checks the token and the role.
+
+## Install
+
+1. Create a **new** Google Sheet → *Extensions → Apps Script*.
+2. Replace `Code.gs` with this repo's `Code.gs`. Add an HTML file named **`Index`** and paste `Index.html`.
+3. (Optional) *Project settings → Show appsscript.json* and paste `appsscript.json` (sets time zone Asia/Karachi).
+4. Select `setup` in the toolbar and press **Run** once. Accept the permissions. All sheets are created.
+5. *Deploy → New deployment → Web app*: Execute as **Me**, Who has access **Anyone**. Open the URL.
+6. Login **admin / admin123** and change the password (key button at the bottom left).
+7. *Settings → General*: business name, tax, etc. *Settings → Branches*: rename "Main Branch", add more branches. *Settings → Users*: add cashiers / order takers.
+8. *Menu & Recipes → Standard Recipe Library*: import the recipes you sell, then edit quantities and prices.
+9. *Vendors* → add vendors, then *Purchases → New Purchase Bill* to bring stock in (or *Stock → Opening Stock*).
+
+After changing the code later: *Deploy → Manage deployments → Edit → New version → Deploy*.
+
+### Moving data from the old v2 system
+*Settings → Import old data* → paste the old spreadsheet ID. Units, raw materials (current stock becomes opening stock of the selected branch), menu items, recipes, deals, users and vendor names are copied. The old sheet is not changed. Old orders and bills stay in the old sheet.
+
+## Sheets (database)
+`Settings, Branches, Users, Units, Materials, Branch_Stock, Stock_Moves, Menu_Items, Recipes, Deals, Deal_Items, Orders, Order_Details, Vendors, Purchase_Bills, Purchase_Lines, Vendor_Payments, Expenses`
+
+New columns are added automatically by `setup()`; columns are matched by header name, so you can reorder them.
+
+## Tests (no Google account needed)
+```
+node test/backend.test.js                 # 80+ checks: stock, units, recipes, orders, void, transfer, ledger, reports, roles
+node test/build-harness.js test/harness.html   # whole app in one HTML file on an in-memory Sheets mock
+```
+Open `test/harness.html` through any local web server to click through the full app offline-from-Google (data is kept in the browser's localStorage).
+
+## Screenshots
+| | |
+|---|---|
+| ![Recipe library](docs/screenshots/03-library.png) | ![Recipe editor](docs/screenshots/05-item-modal.png) |
+| ![Purchase bill](docs/screenshots/06-bill-modal.png) | ![Payment](docs/screenshots/11-pay-modal.png) |
+| ![Vendor ledger](docs/screenshots/12-vendors-ledger.png) | ![Sales & profit](docs/screenshots/13-report.png) |
+| ![Stock report](docs/screenshots/14-stockreport.png) | ![Mobile POS](docs/screenshots/19-mobile-out.png) |

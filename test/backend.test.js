@@ -1,0 +1,148 @@
+/* Run: node test/backend.test.js   (uses the in-memory mock, no Google account needed) */
+const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert');
+const ctx = vm.createContext({ console, Math, Date, JSON });
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'gas-mock.js'), 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8') + '\n;globalThis.__api = api; globalThis.__login = login; globalThis.__setup = setup;', ctx);
+const api = (t, a, p) => ctx.__api(t, a, p);
+const expectErr = (fn, re) => { try { fn(); } catch (e) { assert(re.test(e.message), 'wrong error: ' + e.message); return e.message; } throw new Error('expected error ' + re); };
+let pass = 0; const ok = (c, m) => { assert(c, m); pass++; };
+
+ctx.__setup();
+const L = ctx.__login('admin', 'admin123');
+const T = L.token;
+ok(L.boot.me.role === 'Admin', 'admin login');
+const BR = L.boot.branchId;
+expectErr(() => ctx.__login('admin', 'x'), /ghalat/);
+
+// --- library import
+const lib = api(T, 'getLibrary', {});
+const imp = api(T, 'importLibrary', { items: lib.items.map(i => i.name), deals: lib.deals.map(d => d.name) });
+ok(imp.added.items === lib.items.length && imp.added.deals === lib.deals.length, 'library imported ' + JSON.stringify(imp.added) + ' skipped ' + imp.skipped);
+const again = api(T, 'importLibrary', { items: ['Zinger Burger'] });
+ok(again.added.items === 0 && again.skipped.length === 1, 'no duplicate import');
+let B = imp.boot;
+const mat = n => B.materials.find(m => m.name === n);
+const item = n => B.menu.find(m => m.name === n);
+
+// --- vendor + purchase bill
+const V = api(T, 'saveVendor', { name: 'Al-Madina Poultry', phone: '0300-1234567', opening: 2000 }).id;
+const zingerMats = item('Zinger Burger').recipe.map(r => r.materialId);
+const billLines = zingerMats.map(id => {
+  const m = B.materials.find(x => x.id === id);
+  if (m.unit === 'GRM') return { materialId: id, qty: 10, unit: 'KG', amount: 10 * 800 };
+  if (m.unit === 'ML') return { materialId: id, qty: 5, unit: 'L', amount: 5 * 500 };
+  return { materialId: id, qty: 50, unit: 'PCS', amount: 50 * 20 };
+});
+const bill = api(T, 'saveBill', { vendorId: V, billNo: 'A-1', date: '2026-12-01', lines: billLines, paidNow: 5000, payMethod: 'Cash' });
+B = bill.boot;
+ok(mat('Chicken Boneless').stock === 10000 && Math.abs(mat('Chicken Boneless').avg - 0.8) < 1e-9, 'KG converted to GRM, avg 0.8/GRM');
+ok(mat('Burger Bun').stock === 50 && mat('Burger Bun').avg === 20, 'bun stock');
+expectErr(() => api(T, 'saveBill', { vendorId: V, billNo: 'a-1', date: '2026-12-01', lines: billLines }), /pehle se/);
+const billTotal = billLines.reduce((s, l) => s + l.amount, 0);
+ok(B.vendors.find(v => v.id === V).balance === 2000 + billTotal - 5000, 'vendor balance after bill');
+ok(Math.abs(item('Zinger Burger').cost - (150 * 0.8 + 40 * 0.8 + 20 + 20 * 0.8 + 25 * 0.8 + 5 * 0.8 + 60 * 0.5 + 20)) < 0.01, 'recipe cost ' + item('Zinger Burger').cost);
+
+// --- order -> cashier -> pay
+const z = item('Zinger Burger').id;
+const o1 = api(T, 'createOrder', { orderType: 'Dine-In', tableNo: '5', lines: [{ type: 'Item', id: z, qty: 2 }] });
+ok(/^MAIN-1001$/.test(o1.orderNo) && o1.boot.pending.length === 1, 'order created ' + o1.orderNo);
+ok(o1.boot.materials.find(m => m.name === 'Chicken Boneless').stock === 10000, 'pending order does not deduct');
+const oid = o1.boot.pending[0].id;
+expectErr(() => api(T, 'payOrder', { orderId: oid, payMethod: 'Cash', paidAmount: 10 }), /kam/);
+const pay = api(T, 'payOrder', { orderId: oid, discount: 10, discType: '%', payMethod: 'Cash', paidAmount: 1000 });
+B = pay.boot;
+ok(pay.receipt.total === 990 && pay.receipt.change === 10, 'discount 10% -> 990, change 10');
+ok(mat('Chicken Boneless').stock === 9700 && mat('Burger Bun').stock === 48, 'stock deducted on payment');
+ok(Math.abs(pay.receipt.cost - 2 * item('Zinger Burger').cost) < 0.05, 'order cost recorded ' + pay.receipt.cost);
+
+// --- shortage blocks (buns 48 -> 49 zingers impossible); reservation of pending orders
+expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 49 }] }), /Stock kam/);
+const o2 = api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 40 }] });
+expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Item', id: z, qty: 10 }] }), /Pending/);
+api(T, 'cancelOrder', { orderId: o2.boot.pending[0].id });
+// a deal needs fries/drink materials that are not purchased -> blocked
+const meal = B.deals.find(d => d.name === 'Zinger Meal').id;
+expectErr(() => api(T, 'createOrder', { lines: [{ type: 'Deal', id: meal, qty: 1 }] }), /Potato/);
+
+// --- pay now in one step
+const pn = api(T, 'createOrder', { orderType: 'Takeaway', lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true, payMethod: 'Card' });
+ok(pn.receipt.status === 'Paid' && pn.receipt.method === 'Card' && pn.orderNo === 'MAIN-1003', 'pay now ' + pn.orderNo);
+B = pn.boot;
+ok(mat('Burger Bun').stock === 47, 'pay now deducted');
+
+// --- void returns stock
+api(T, 'voidOrder', { orderId: pn.receipt.id, reason: 'test' });
+B = api(T, 'boot', {});
+ok(mat('Burger Bun').stock === 48 && mat('Chicken Boneless').stock === 9700, 'void returns stock');
+
+// --- edit item recipe (in KG unit)
+const zi = item('Zinger Burger');
+const rec = zi.recipe.map(r => r.materialId === mat('Chicken Boneless').id ? { materialId: r.materialId, qty: 0.2, unit: 'KG' } : r);
+B = api(T, 'saveMenuItem', { id: zi.id, name: zi.name, category: zi.category, price: 600, recipe: rec }).boot;
+ok(item('Zinger Burger').price === 600 && item('Zinger Burger').recipe.length === zi.recipe.length, 'recipe edited');
+expectErr(() => api(T, 'saveMenuItem', { name: 'X', price: 10, recipe: [{ materialId: mat('Chicken Boneless').id, qty: 1, unit: 'PCS' }] }), /convert/);
+
+// --- second branch + transfer
+B = api(T, 'saveBranch', { code: 'dha', name: 'DHA Branch' }).boot;
+const BR2 = B.branches.find(b => b.code === 'DHA').id;
+api(T, 'stockTransfer', { toBranch: BR2, lines: [{ materialId: mat('Chicken Boneless').id, qty: 2000 }] });
+B = api(T, 'boot', {});
+ok(mat('Chicken Boneless').stock === 7700, 'transfer out');
+const B2 = api(T, 'boot', { branchId: BR2 });
+ok(B2.materials.find(m => m.name === 'Chicken Boneless').stock === 2000 && Math.abs(B2.materials.find(m => m.name === 'Chicken Boneless').avg - 0.8) < 1e-9, 'transfer in at same rate');
+expectErr(() => api(T, 'createOrder', { branchId: BR2, lines: [{ type: 'Item', id: z, qty: 1 }] }), /Burger Bun/);   // DHA has no buns yet
+api(T, 'stockAdjust', { branchId: BR2, mode: 'OPENING', lines: item('Zinger Burger').recipe.filter(r => r.materialId !== mat('Chicken Boneless').id).map(r => ({ materialId: r.materialId, qty: 1000, rate: 1 })) });
+const o3 = api(T, 'createOrder', { branchId: BR2, lines: [{ type: 'Item', id: z, qty: 1 }], payNow: true });
+ok(o3.orderNo === 'DHA-1001' && o3.receipt.branchId === BR2, 'branch order numbering');
+ok(o3.boot.materials.find(m => m.name === 'Chicken Boneless').stock === 1800, 'DHA stock deducted (0.2 KG)');
+B = api(T, 'boot', {});
+ok(mat('Chicken Boneless').stock === 7700, 'MAIN untouched by DHA sale');
+
+// --- wastage + count
+api(T, 'stockAdjust', { mode: 'WASTAGE', lines: [{ materialId: mat('Burger Bun').id, qty: 3 }] });
+api(T, 'stockAdjust', { mode: 'COUNT', lines: [{ materialId: mat('Burger Bun').id, qty: 40 }] });
+B = api(T, 'boot', {});
+ok(mat('Burger Bun').stock === 40, 'wastage+count');
+expectErr(() => api(T, 'stockAdjust', { mode: 'WASTAGE', lines: [{ materialId: mat('Burger Bun').id, qty: 100 }] }), /Stock kam/);
+
+// --- bill delete blocked when stock already used; edit works
+expectErr(() => api(T, 'deleteBill', { id: bill.id }), /Stock kam/);
+const bills = api(T, 'getBills', {});
+ok(bills.length === 1 && bills[0].paidWithBill === 5000, 'bill list');
+const ed = bills[0].lines.map(l => ({ materialId: l.materialId, qty: l.qty, unit: l.unit, amount: l.materialId === mat('Chicken Boneless').id ? 9000 : l.amount }));
+B = api(T, 'saveBill', { id: bill.id, vendorId: V, billNo: 'A-1', date: '2026-12-01', lines: ed }).boot;
+ok(mat('Chicken Boneless').stock === 7700, 'edit keeps qty');
+
+// --- ledger & payments
+api(T, 'savePayment', { vendorId: V, date: '2026-12-05', amount: 1000, method: 'Bank Transfer' });
+const lg = api(T, 'getLedger', { vendorId: V });
+const newTotal = billTotal + 1000;
+ok(lg.opening === 2000 && lg.credit === newTotal && lg.debit === 6000 && lg.closing === 2000 + newTotal - 6000, 'ledger ' + JSON.stringify([lg.opening, lg.credit, lg.debit, lg.closing]));
+ok(lg.rows[lg.rows.length - 1].balance === lg.closing, 'running balance');
+const lg2 = api(T, 'getLedger', { vendorId: V, from: '2026-12-02' });
+ok(lg2.opening === 2000 + newTotal - 5000 && lg2.rows.length === 1, 'ledger opening for date range');
+
+// --- expenses + report
+const td = ctx.today_();
+api(T, 'saveExpense', { date: td, category: 'Rent', amount: 500 });
+const rp = api(T, 'getReport', { from: td, to: td });
+ok(rp.paidOrders === 1 && rp.sales === 990 && rp.expenses === 500 && rp.voided === 1 && rp.cancelled === 1, 'report ' + JSON.stringify([rp.paidOrders, rp.sales, rp.expenses, rp.voided, rp.cancelled]));
+ok(Math.abs(rp.netProfit - (990 - rp.cost - 500 - rp.wastage)) < 0.01 && rp.wastage > 0, 'net profit');
+const sr = api(T, 'getStockReport', { from: '2026-12-01', to: td });
+B = api(T, 'boot', {});
+sr.forEach(r => { const m = mat(r.name); ok(Math.abs(r.closing - m.stock) < 1e-6, 'stock report closing = stock for ' + r.name); });
+const all = api(T, 'getStockReport', { branchId: 'ALL', from: '2026-12-01', to: td });
+ok(all.find(r => r.name === 'Chicken Boneless').closing === 9500, 'ALL branches stock');
+
+// --- users & permissions
+api(T, 'saveUser', { username: 'cash1', name: 'Ali', password: '1234', role: 'Cashier', userBranch: BR2 });
+const C = ctx.__login('cash1', '1234');
+ok(C.boot.branchId === BR2 && !C.boot.users && C.boot.perms.includes('cashier'), 'cashier boot fixed to branch');
+expectErr(() => api(C.token, 'saveMenuItem', { name: 'Hack', price: 1 }), /ijazat/);
+expectErr(() => api(C.token, 'getReport', { from: td, to: td }), /ijazat/);
+ok(api(C.token, 'boot', { branchId: BR }).branchId === BR2, 'cashier cannot switch branch');
+expectErr(() => api('bad-token', 'boot', {}), /SESSION_EXPIRED/);
+api(T, 'changePassword', { oldPassword: 'admin123', newPassword: 'newpass' });
+ok(!!ctx.__login('admin', 'newpass').token, 'password changed');
+
+console.log('ALL OK - ' + pass + ' checks passed');
