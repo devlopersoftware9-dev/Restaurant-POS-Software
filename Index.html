@@ -56,6 +56,8 @@
     #main { margin-left: 0; }
     #content { padding: 12px; padding-bottom: 96px; }
     #top { padding: 8px 12px; }
+    #top h1 { font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #branchSel { max-width: 130px !important; }
   }
 
   /* ---------- cards & tables ---------- */
@@ -204,6 +206,14 @@
       <div class="modal-header"><h5 class="modal-title fw-bold" id="mdlTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
       <div class="modal-body" id="mdlBody"></div>
       <div class="modal-footer" id="mdlFoot"></div>
+    </div>
+  </div>
+</div>
+<div class="modal fade" id="ask" tabindex="-1" style="z-index:1070">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content">
+      <div class="modal-body"><div id="askMsg" class="fw-semibold mb-2"></div><input id="askIn" class="form-control"></div>
+      <div class="modal-footer"><button class="btn btn-light" id="askNo">Cancel</button><button class="btn btn-brand" id="askYes">OK</button></div>
     </div>
   </div>
 </div>
@@ -391,7 +401,23 @@ function modal(o) {
   if (o.after) setTimeout(o.after, 50);
 }
 const closeModal = () => MDL && MDL.hide();
-function confirmBox(msg) { return Promise.resolve(window.confirm(msg)); }
+let ASK = null;
+// in-page replacement for confirm() / prompt(): resolves true/false, or the typed text / null
+function askBox(msg, input) {
+  if (!ASK) ASK = new bootstrap.Modal($('ask'));
+  $('askMsg').textContent = msg;
+  $('askIn').style.display = input ? '' : 'none'; $('askIn').value = '';
+  return new Promise(done => {
+    let res = input ? null : false;
+    $('askYes').onclick = () => { res = input ? $('askIn').value.trim() : true; ASK.hide(); };
+    $('askNo').onclick = () => ASK.hide();
+    $('askIn').onkeydown = e => { if (e.key === 'Enter') $('askYes').click(); };
+    $('ask').addEventListener('hidden.bs.modal', () => { if ($('mdl').classList.contains('show')) document.body.classList.add('modal-open'); done(res); }, { once: true });
+    ASK.show();
+    if (input) setTimeout(() => $('askIn').focus(), 300);
+  });
+}
+const confirmBox = msg => askBox(msg, false);
 const val = id => { const e = $(id); return e ? e.value.trim() : ''; };
 const field = (id, label, input, col) => `<div class="${col || 'col-12'}"><label class="form-label" for="${id}">${label}</label>${input}</div>`;
 const inp = (id, v, type, extra) => `<input id="${id}" class="form-control" type="${type || 'text'}" value="${esc(v == null ? '' : v)}" ${extra || ''}>`;
@@ -632,7 +658,7 @@ function collect(id) {
   });
 }
 async function cancelOrd(id) {
-  const reason = prompt('Order cancel karne ki wajah (optional):');
+  const reason = await askBox('Order cancel karne ki wajah (optional):', true);
   if (reason === null) return;
   if (await run('cancelOrder', { orderId: id, reason }, 'Order cancel ho gaya.')) PAGES.cashier();
 }
@@ -705,7 +731,7 @@ function viewOrder(id) {
   });
 }
 async function voidOrd(id) {
-  const reason = prompt('Void karne ki wajah likhein (stock wapas aa jayega):');
+  const reason = await askBox('Void karne ki wajah likhein (stock wapas aa jayega):', true);
   if (!reason) return;
   if (await run('voidOrder', { orderId: id, reason }, 'Order void ho gaya, stock wapas aa gaya.')) { closeModal(); refresh(); }
 }
@@ -1048,9 +1074,10 @@ function vendorModal(id, fromBill) {
     ${field('vO', 'Opening balance (pehle ka udhaar)', inp('vO', v.opening, 'number'), 'col-6')}${field('vA', 'Address', inp('vA', v.address))}
     ${field('vT', 'Note', inp('vT', v.note), 'col-8')}${field('vS', 'Status', sel('vS', opt('1', 'Active', v.active ? '1' : '0') + opt('0', 'Inactive', v.active ? '1' : '0')), 'col-4')}</div>`;
   if (fromBill) {   // small inline prompt from inside the bill form (keeps the bill modal open)
-    const name = prompt('Naye vendor ka naam:');
+    askBox('Naye vendor ka naam:', true).then(name => {
     if (!name) return;
     run('saveVendor', { name }, 'Vendor add ho gaya.').then(r => { if (r) { $('pV').innerHTML = '<option value="">-- Vendor --</option>' + B.vendors.filter(x => x.active).map(x => opt(x.id, x.name, r.id)).join(''); } });
+    });
     return;
   }
   modal({
