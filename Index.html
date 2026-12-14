@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Restaurant POS</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<style>
+  :root { --bg:#080d1a; --panel:#0f172a; --panel2:#121d33; --line:#1e293b; --txt:#f1f5f9; --mut:#94a3b8; --accent:#38bdf8; }
+  html, body { background: var(--bg); }
+  body { color: var(--txt); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+         padding-bottom: env(safe-area-inset-bottom); -webkit-tap-highlight-color: transparent; }
+
+  /* ---- FIX: labels / hints were invisible (Bootstrap's muted colour is dark) ---- */
+  .text-muted, .form-text { color: var(--mut) !important; }
+  .form-label { color: #cbd5e1; font-weight: 500; }
+  #loginModal .form-label { color: #ffffff !important; font-weight: 700 !important; font-size: 1rem !important; opacity: 1 !important; display: block; margin-bottom: 6px; }
+  #loginModal .form-control { background-color: #1a2740 !important; color: #fff !important; border: 1px solid #38bdf8 !important; }
+  #loginModal .form-control::placeholder { color: #94a3b8 !important; }
+
+  .navbar-dark { background-color: var(--panel) !important; border-bottom: 1px solid var(--line); padding-top: calc(.5rem + env(safe-area-inset-top)); }
+  .card { background-color: var(--panel); border: 1px solid var(--line); color: var(--txt); border-radius: 10px; }
+  .kpi-card { background-color: var(--panel2); border: 1px solid var(--line); }
+  .kpi-title { color: var(--mut); font-size: .74rem; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .kpi-value { font-size: 1.25rem; font-weight: 700; word-break: break-word; }
+
+  .tile { cursor: pointer; min-height: 64px; background-color: var(--panel2); border-color: var(--line); user-select: none; }
+  .tile:hover, .tile:active { background-color: var(--line); border-color: var(--accent); }
+  .scroll { max-height: 70vh; overflow-y: auto; }
+
+  .form-control, .form-select { background-color: var(--panel2); border-color: var(--line); color: var(--txt); }
+  .form-control:focus, .form-select:focus { background-color: var(--panel2); border-color: var(--accent); color: #fff; box-shadow: 0 0 0 .2rem rgba(56,189,248,.2); }
+  .form-control::placeholder { color: #7b8aa3; }
+  .form-control[readonly], .form-control:disabled { background-color: #0b1426; color: #cbd5e1; opacity: 1; }
+  .form-select option { background: var(--panel2); color: var(--txt); }
+
+  .table { color: #e2e8f0; margin-bottom: 0; }
+  .table-container { background-color: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .table-container.scroll, .table-container.x { overflow-x: auto; }
+  .table-dark-custom th { background-color: #162238; color: var(--accent); font-size: .72rem; text-transform: uppercase; letter-spacing: .5px; border-bottom: 1px solid var(--line); padding: 10px; white-space: nowrap; }
+  .table-dark-custom td { border-bottom: 1px solid var(--line); vertical-align: middle; padding: 10px; font-size: .88rem; background-color: var(--panel); color: #cbd5e1; }
+  .table-dark-custom tr:hover td { background-color: #162238; }
+
+  /* ---- tabs ---- */
+  #tabsWrap { position: sticky; top: 0; z-index: 50; background: var(--bg); padding-top: 6px; }
+  #tabs { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #tabs::-webkit-scrollbar { display: none; }
+  .nav-pills .nav-link { color: var(--mut); font-weight: 500; padding: .55rem .9rem; }
+  .nav-pills .nav-link.active { background-color: #2563eb; color: #fff; }
+
+  #toast { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 12px; right: 12px; margin: 0 auto; max-width: 520px; z-index: 3000; display: none; white-space: pre-line; font-size: .92rem; }
+
+  .modal-content { background-color: var(--panel); border: 1px solid var(--line); color: var(--txt); }
+  #loginModal { overflow-y: auto; }
+  #receipt { display: none; font: 12px/1.35 'Courier New', monospace; color: #000; }
+  #receipt table { width: 100%; border-collapse: collapse; }
+  #receipt td { vertical-align: top; padding: 1px 0; }
+  #receipt .r { text-align: right; }
+  #receipt hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }
+  @media print {
+    body > *:not(#receipt) { display: none !important; }
+    #receipt { display: block; margin: 0; }
+    body { background: #fff; color: #000; }
+  }
+
+  /* ---- stock-in preview ---- */
+  .preview { background: #0b1426; border: 1px dashed #26405f; border-radius: 8px; padding: 10px 12px; font-size: .86rem; }
+  .preview b { color: var(--accent); }
+  .preview .row-l { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+
+  /* ---- floating cart bar (mobile) ---- */
+  #cartBar { display: none; position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60;
+             background: #16a34a; color: #fff; border-radius: 14px; padding: 12px 16px; font-weight: 700; box-shadow: 0 6px 22px rgba(0,0,0,.5); }
+
+  /* ================= MOBILE ================= */
+  @media (max-width: 767.98px) {
+    .container-fluid { padding-left: 10px !important; padding-right: 10px !important; }
+    body { font-size: 15px; padding-bottom: 84px; }
+    .btn, .form-control, .form-select { min-height: 44px; font-size: 16px; }   /* big touch targets, no zoom */
+    .btn-sm, .form-control-sm, .form-select-sm { font-size: 16px !important; padding: .45rem .75rem; }
+    .navbar .container-fluid { gap: 6px; }
+    .navbar-brand { font-size: 1.05rem; margin-right: 0; }
+    #topActions { width: 100%; justify-content: space-between; }
+    #paperWrap label { display: none; }
+    .kpi-value { font-size: 1.05rem; }
+    .tile { min-height: 76px; }
+
+    /* tables become cards */
+    table.stack thead { display: none; }
+    table.stack, table.stack tbody { display: block; width: 100%; }
+    table.stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    table.stack td { display: block; border: 0 !important; padding: 2px 0 !important; text-align: left !important; background: transparent !important; }
+    table.stack td::before { content: attr(data-label); display: block; font-size: .66rem; text-transform: uppercase; letter-spacing: .5px; color: var(--mut); }
+    table.stack td.full { grid-column: 1 / -1; }
+    table.stack td.title { grid-column: 1 / -1; font-weight: 700; color: #fff; font-size: .98rem; }
+    table.stack td.title::before { display: none; }
+    table.stack td.nolabel::before { display: none; }
+    table.stack tr.empty { display: block; }
+    .scroll { max-height: none; }
+    #cartBar.show { display: flex; justify-content: space-between; align-items: center; }
+    .rrow { flex-wrap: wrap; }
+    .rrow .sel { flex: 1 1 100%; }
+  }
+</style>
+<style id="pageStyle"></style>
+</head>
+<body>
+<div id="toast" class="alert shadow"></div>
+
+<!-- ============================== LOGIN ============================== -->
+<div class="modal fade show" id="loginModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" style="display:block; background: rgba(8,13,26,.97);">
+  <div class="modal-dialog modal-dialog-centered px-2">
+    <div class="modal-content shadow-lg p-3">
+      <div class="modal-header border-0 pb-0"><h5 class="modal-title text-info fw-bold">🔐 Restaurant POS Login</h5></div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label" for="loginUser" style="color:#fff!important;font-weight:700">👤 Username</label>
+          <input id="loginUser" class="form-control" placeholder="Enter username (e.g. admin)" autocapitalize="none" autocomplete="username">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="loginPass" style="color:#fff!important;font-weight:700">🔑 Password</label>
+          <div class="input-group">
+            <input id="loginPass" type="password" class="form-control" placeholder="Enter password" autocomplete="current-password">
+            <button class="btn btn-outline-secondary" type="button" onclick="togglePass()" id="passEye">👁</button>
+          </div>
+        </div>
+        <button class="btn btn-primary w-100 py-2 fw-bold" id="loginBtn" onclick="attemptLogin()">Login to POS</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================== TOP BAR ============================== -->
+<nav class="navbar navbar-dark mb-2 px-2">
+  <div class="container-fluid">
+    <span class="navbar-brand fw-bold text-info">🍽️ Restaurant POS</span>
+    <div class="d-flex gap-2 align-items-center flex-wrap" id="topActions">
+      <span class="badge bg-secondary px-3 py-2" id="loggedInUserBadge">Not Logged In</span>
+      <button class="btn btn-sm btn-outline-danger" onclick="logout()">Logout</button>
+      <span id="paperWrap" class="d-flex align-items-center gap-1">
+        <label class="text-white small">Receipt</label>
+        <select id="paper" class="form-select form-select-sm w-auto"><option value="80">80mm</option><option value="58">58mm</option></select>
+      </span>
+      <button class="btn btn-sm btn-outline-light" onclick="reload()">⟳ Refresh</button>
+    </div>
+  </div>
+</nav>
+
+<div class="container-fluid px-3 px-md-4" id="mainAppContainer" style="display:none;">
+  <div id="tabsWrap">
+    <ul class="nav nav-pills mb-3 border-bottom border-secondary pb-2" id="tabs">
+      <li class="nav-item role-order-taker role-admin"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#t-order" data-tab="order">🧾 Order Taker</button></li>
+      <li class="nav-item role-cashier role-admin"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#t-cashier" data-tab="cashier">💵 Cashier <span id="pendBadge" class="badge bg-danger">0</span></button></li>
+      <li class="nav-item role-admin"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#t-inv" data-tab="inv">📦 Inventory / Stock In</button></li>
+      <li class="nav-item role-admin"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#t-menu" data-tab="menu">🍕 Menu & Deals</button></li>
+      <li class="nav-item role-admin"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#t-dash" data-tab="dash">📊 Dashboard & Reports</button></li>
+      <li class="nav-item role-admin"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#t-users" data-tab="users">⚙️ User Management</button></li>
+    </ul>
+  </div>
+
+  <div class="tab-content">
+    <!-- ============ ORDER TAKER ============ -->
+    <div class="tab-pane fade show active" id="t-order">
+      <div class="row g-3">
+        <div class="col-lg-8">
+          <h6 class="text-info mb-2">Menu Items</h6><div class="row g-2 mb-3" id="menuTiles"></div>
+          <h6 class="text-info mb-2">Deals</h6><div class="row g-2" id="dealTiles"></div>
+        </div>
+        <div class="col-lg-4">
+          <div class="card shadow-sm" id="cartCard"><div class="card-body">
+            <h6 class="text-info">Current Order</h6>
+            <input id="taker" class="form-control form-control-sm mb-2" readonly placeholder="Order taker name">
+            <div id="cart" class="mb-2"></div>
+            <div class="d-flex justify-content-between fw-bold fs-5 text-warning"><span>Total</span><span id="cartTotal">0.00</span></div>
+            <button class="btn btn-success w-100 mt-2" id="sendBtn" onclick="submitOrder()">Send to Cashier</button>
+            <button class="btn btn-link btn-sm w-100 text-danger" onclick="cart=[];renderCart()">Clear</button>
+          </div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ CASHIER ============ -->
+    <div class="tab-pane fade" id="t-cashier">
+      <div class="d-flex gap-2 mb-3 flex-wrap">
+        <input id="cashier" class="form-control w-auto flex-grow-1" readonly placeholder="Cashier name">
+        <button class="btn btn-outline-secondary" onclick="reload()">Refresh Orders</button>
+      </div>
+      <div class="row g-3" id="pending"></div>
+    </div>
+
+    <!-- ============ INVENTORY ============ -->
+    <div class="tab-pane fade" id="t-inv">
+      <div class="row g-3">
+        <div class="col-lg-5">
+          <div class="card shadow-sm mb-3"><div class="card-body">
+            <h6 class="text-info" id="matFormTitle">New Raw Material</h6>
+            <input type="hidden" id="matId">
+            <input id="matName" class="form-control form-control-sm mb-2" placeholder="Name (e.g. Chicken)">
+            <label class="form-label small mb-1">Stock unit (list is managed in User Management)</label>
+            <select id="matUnit" class="form-select form-select-sm mb-2"></select>
+            <button class="btn btn-primary btn-sm" id="matSaveBtn" onclick="saveMaterial()">Add Material</button>
+            <button class="btn btn-outline-secondary btn-sm d-none" id="matCancelBtn" onclick="resetMatForm()">Cancel</button>
+          </div></div>
+
+          <div class="card shadow-sm" id="billCard"><div class="card-body">
+            <h6 class="text-info" id="billTitle">Stock In — Purchase Bill</h6>
+            <div class="row g-2 mb-2">
+              <div class="col-6"><label class="form-label small mb-1">Bill No</label><input id="billNo" class="form-control form-control-sm" placeholder="e.g. 1045"></div>
+              <div class="col-6"><label class="form-label small mb-1">Bill date</label><input id="billDate" type="date" class="form-control form-control-sm"></div>
+              <div class="col-12"><label class="form-label small mb-1">Vendor name</label><input id="billVendor" list="vendorList" class="form-control form-control-sm" placeholder="e.g. Ali Traders" autocomplete="off"><datalist id="vendorList"></datalist></div>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="form-label small mb-0">Items in this bill</span>
+            </div>
+            <div id="billLines"></div>
+            <button class="btn btn-outline-info btn-sm mb-2" onclick="addBillLine()">+ Add Item</button>
+            <div class="preview mb-2" id="billSummary"></div>
+            <button class="btn btn-success btn-sm" id="billSaveBtn" onclick="saveBill()">Save Bill</button>
+            <button class="btn btn-outline-secondary btn-sm d-none" id="billCancelBtn" onclick="resetBillForm()">Cancel edit</button>
+            <div class="form-text">Each item: choose material → unit shows automatically. Enter quantity, pick purchase unit (KG, L …) and the amount paid for that item. Conversion, rate per unit and average cost are automatic.</div>
+          </div></div>
+        </div>
+
+        <div class="col-lg-7">
+          <div class="table-container shadow-sm scroll mb-3">
+            <table class="table table-sm table-dark-custom stack">
+              <thead><tr><th>ID</th><th>Material</th><th>Unit</th><th class="text-end">Stock</th><th class="text-end">Avg Cost</th><th class="text-end">Value</th><th class="text-end">Action</th></tr></thead>
+              <tbody id="matBody"></tbody>
+            </table>
+          </div>
+          <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+            <h6 class="text-info mb-0">Purchase Bills</h6>
+            <input id="billSearch" class="form-control form-control-sm" style="max-width:240px" placeholder="Search bill / vendor / item" oninput="renderBills()">
+          </div>
+          <div id="billsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ MENU & DEALS ============ -->
+    <div class="tab-pane fade" id="t-menu">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div class="card shadow-sm mb-3"><div class="card-body">
+            <h6 class="text-info">New Menu Item + Recipe</h6>
+            <div class="row g-2 mb-2">
+              <div class="col-12 col-md-5"><input id="miName" class="form-control form-control-sm" placeholder="Item name"></div>
+              <div class="col-6 col-md-4"><input id="miCat" class="form-control form-control-sm" placeholder="Category"></div>
+              <div class="col-6 col-md-3"><input id="miPrice" type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm" placeholder="Price"></div>
+            </div>
+            <div id="recipeRows"></div>
+            <button class="btn btn-outline-secondary btn-sm me-2" onclick="addRecipeRow()">+ Ingredient</button>
+            <button class="btn btn-primary btn-sm" onclick="saveMenuItem()">Save Item</button>
+          </div></div>
+          <div class="table-container shadow-sm scroll">
+            <table class="table table-sm table-dark-custom stack"><thead><tr><th>Item</th><th>Category</th><th class="text-end">Cost</th><th class="text-end">Price</th><th class="text-end">Margin</th></tr></thead>
+            <tbody id="menuBody"></tbody></table>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="card shadow-sm mb-3"><div class="card-body">
+            <h6 class="text-info">New Deal <span class="badge bg-secondary" id="nextDeal"></span></h6>
+            <input id="dName" class="form-control form-control-sm mb-2" placeholder="Deal name">
+            <div id="dealRows"></div>
+            <button class="btn btn-outline-secondary btn-sm mb-2" onclick="addDealRow()">+ Item</button>
+            <div class="row g-2 align-items-center">
+              <div class="col-6">Total cost: <b id="dCost" class="text-warning">0.00</b></div>
+              <div class="col-6"><input id="dPrice" type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm" placeholder="Selling price"></div>
+            </div>
+            <button class="btn btn-primary btn-sm mt-2" onclick="saveDeal()">Save Deal</button>
+          </div></div>
+          <div class="table-container shadow-sm scroll">
+            <table class="table table-sm table-dark-custom stack"><thead><tr><th>#</th><th>Deal</th><th>Items</th><th class="text-end">Cost</th><th class="text-end">Price</th></tr></thead>
+            <tbody id="dealBody"></tbody></table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ DASHBOARD ============ -->
+    <div class="tab-pane fade" id="t-dash">
+      <div class="row g-2 mb-3 align-items-end">
+        <div class="col-6 col-md-auto"><label class="form-label small mb-0">Start date</label><input id="dStart" type="date" class="form-control form-control-sm"></div>
+        <div class="col-6 col-md-auto"><label class="form-label small mb-0">End date</label><input id="dEnd" type="date" class="form-control form-control-sm"></div>
+        <div class="col-12 col-md-auto"><button class="btn btn-warning btn-sm fw-bold px-3 w-100" onclick="loadDash()">Apply Filter</button></div>
+        <div class="col-12 col-md-auto"><span class="text-muted small">Auto-refreshes every 20s</span></div>
+      </div>
+      <div class="row g-3 mb-4" id="kpis"></div>
+
+      <h6 class="text-warning fw-bold mb-2">Deal-wise Sales Report (Deals Sold)</h6>
+      <div class="table-container shadow-sm mb-4 scroll">
+        <table class="table table-sm table-dark-custom stack">
+          <thead><tr><th>Deal Name</th><th class="text-end">Quantity Sold</th><th class="text-end" style="color:#38bdf8;">Total Sale Value</th></tr></thead>
+          <tbody id="dealSalesBody"></tbody>
+        </table>
+      </div>
+
+      <h6 class="text-info fw-bold mb-2">Item-wise Sales Report (Items Sold)</h6>
+      <div class="table-container shadow-sm mb-4 scroll">
+        <table class="table table-sm table-dark-custom stack">
+          <thead><tr><th>Item Name</th><th>Category</th><th class="text-end">Quantity Sold</th><th class="text-end" style="color:#38bdf8;">Total Sale Value</th></tr></thead>
+          <tbody id="itemSalesBody"></tbody>
+        </table>
+      </div>
+
+      <h6 class="text-info fw-bold mb-2">Daily Stock Movement Report</h6>
+      <div class="table-container shadow-sm mb-4 scroll">
+        <table class="table table-sm table-dark-custom stack">
+          <thead><tr><th>Material</th><th>Unit</th><th class="text-end">Opening</th><th class="text-end" style="color:#4ade80;">Received</th><th class="text-end" style="color:#f87171;">Used</th><th class="text-end" style="color:#38bdf8;">Closing Stock</th></tr></thead>
+          <tbody id="stockReportBody"></tbody>
+        </table>
+      </div>
+
+      <h6 class="text-warning mb-2">Low Stock Alerts</h6>
+      <div class="table-container shadow-sm">
+        <table class="table table-sm table-dark-custom stack">
+          <thead><tr><th>Material</th><th class="text-end">Stock</th><th>Unit</th></tr></thead>
+          <tbody id="lowBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ USER MANAGEMENT (+ UNITS) ============ -->
+    <div class="tab-pane fade" id="t-users">
+      <div class="row g-3">
+        <div class="col-lg-5">
+          <div class="card shadow-sm mb-3"><div class="card-body">
+            <h6 class="text-info">Create New User</h6>
+            <input id="uName" class="form-control form-control-sm mb-2" placeholder="Username">
+            <input id="uPass" type="password" class="form-control form-control-sm mb-2" placeholder="Password">
+            <select id="uRole" class="form-select form-select-sm mb-2">
+              <option value="Order Taker">Order Taker</option><option value="Cashier">Cashier</option><option value="Admin">Admin</option>
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="createNewUser()">Create User</button>
+          </div></div>
+
+          <div class="card shadow-sm"><div class="card-body">
+            <h6 class="text-info" id="unitFormTitle">Units (dropdown list)</h6>
+            <input id="unName" class="form-control form-control-sm mb-2" placeholder="Unit name (e.g. KG, L, PCS, BOX)">
+            <label class="form-label small mb-1">Unit type (base unit)</label>
+            <select id="unBase" class="form-select form-select-sm mb-2" onchange="onUnitBaseChange()"></select>
+            <div id="unFactorWrap">
+              <label class="form-label small mb-1" id="unFactorLbl">1 unit = ? base unit</label>
+              <input id="unFactor" type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm mb-2" placeholder="e.g. 1000">
+            </div>
+            <input type="hidden" id="unId">
+            <button class="btn btn-primary btn-sm" id="unSaveBtn" onclick="saveUnit()">Add Unit</button>
+            <button class="btn btn-outline-secondary btn-sm d-none" id="unCancelBtn" onclick="resetUnitForm()">Cancel</button>
+            <div class="form-text mt-2">Choose “New base unit” for a fresh type (GRM, ML, PCS). For KG pick base GRM and factor 1000, so 1 KG = 1000 GRM.</div>
+          </div></div>
+        </div>
+
+        <div class="col-lg-7">
+          <div class="table-container shadow-sm mb-3">
+            <table class="table table-sm table-dark-custom stack">
+              <thead><tr><th>User ID</th><th>Username</th><th>Role</th></tr></thead>
+              <tbody id="usersBody"></tbody>
+            </table>
+          </div>
+          <h6 class="text-info mb-2">Units List</h6>
+          <div class="table-container shadow-sm x">
+            <table class="table table-sm table-dark-custom stack">
+              <thead><tr><th>Unit</th><th>Base</th><th class="text-end">Factor</th><th class="text-end">Action</th></tr></thead>
+              <tbody id="unitsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="cartBar" onclick="goCart()"><span id="cartBarLeft">🛒 0 items</span><span id="cartBarRight">View Cart ›</span></div>
+<div id="receipt"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => (Number(n) || 0).toFixed(2);
+const qtyFmt = n => { n = Number(n) || 0; return String(Math.round(n * 10000) / 10000); };
+const rateFmt = n => { n = Number(n) || 0; return String(Math.round(n * 1000000) / 1000000); };
+const isMobile = () => window.matchMedia('(max-width: 767.98px)').matches;
+
+function api(fn, ...args) {
+  return new Promise((ok, no) => {
+    const r = google.script.run.withSuccessHandler(ok).withFailureHandler(e => no(e));
+    r[fn](...args);
+  });
+}
+function toast(msg, type) {
+  const t = $('toast');
+  t.className = 'alert shadow alert-' + (type || 'success');
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.style.display = 'none', type === 'danger' ? 9000 : 3500);
+}
+$('toast').addEventListener('click', () => $('toast').style.display = 'none');
+async function run(fn, ...args) {
+  try { return await api(fn, ...args); }
+  catch (e) { toast((e && e.message) || String(e), 'danger'); return null; }
+}
+function localDate(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+let S = { materials: [], units: [], bills: [], vendors: [], menu: [], deals: [], pending: [], users: [], nextDeal: '', threshold: 10 };
+let cart = [];
+let activeTab = 'order';
+let currentUser = null;
+function apply(boot) { if (boot) { S = boot; renderAll(); } }
+async function reload() { apply(await run('getBootstrap')); }
+
+/* ----------------------------- LOGIN ----------------------------- */
+function togglePass() { const p = $('loginPass'); p.type = p.type === 'password' ? 'text' : 'password'; }
+['loginUser', 'loginPass'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') attemptLogin(); }));
+async function attemptLogin() {
+  const btn = $('loginBtn'); btn.disabled = true; btn.textContent = 'Please wait…';
+  const res = await run('loginUser', $('loginUser').value, $('loginPass').value);
+  btn.disabled = false; btn.textContent = 'Login to POS';
+  if (res) {
+    currentUser = res.user;
+    apply(res.bootstrap);
+    $('loginModal').style.display = 'none';
+    $('mainAppContainer').style.display = 'block';
+    $('loggedInUserBadge').textContent = currentUser.Username + ' (' + currentUser.Role + ')';
+    $('taker').value = currentUser.Username;
+    $('cashier').value = currentUser.Username;
+    applyRolePermissions(currentUser.Role);
+    toast('Welcome back, ' + currentUser.Username + '!');
+  }
+}
+function logout() {
+  currentUser = null; cart = [];
+  $('loginUser').value = ''; $('loginPass').value = '';
+  $('mainAppContainer').style.display = 'none';
+  $('loginModal').style.display = 'block';
+  updateCartBar();
+  toast('Logged out successfully.');
+}
+function applyRolePermissions(role) {
+  const allTabs = document.querySelectorAll('#tabs .nav-item');
+  allTabs.forEach(tab => tab.style.display = 'none');
+  if (role === 'Admin') {
+    allTabs.forEach(tab => tab.style.display = 'block');
+    document.querySelector('[data-tab="order"]').click();
+  } else if (role === 'Cashier') {
+    document.querySelectorAll('.role-cashier').forEach(tab => tab.style.display = 'block');
+    document.querySelector('[data-tab="cashier"]').click();
+  } else if (role === 'Order Taker') {
+    document.querySelectorAll('.role-order-taker').forEach(tab => tab.style.display = 'block');
+    document.querySelector('[data-tab="order"]').click();
+  }
+}
+
+/* ----------------------------- USERS ----------------------------- */
+async function createNewUser() {
+  const res = await run('addUser', $('uName').value, $('uPass').value, $('uRole').value);
+  if (res) { apply(res); $('uName').value = ''; $('uPass').value = ''; toast('User created successfully.'); }
+}
+function renderUsers() {
+  $('usersBody').innerHTML = S.users.map(u => `<tr>
+    <td data-label="User ID">${esc(u.User_ID)}</td><td class="title" data-label="Username">${esc(u.Username)}</td>
+    <td data-label="Role"><span class="badge bg-info">${esc(u.Role)}</span></td></tr>`).join('');
+}
+
+/* ----------------------------- UNITS ----------------------------- */
+const baseUnits = () => S.units.filter(u => u.Base_Unit.toUpperCase() === u.Unit_Name.toUpperCase());
+const findUnit = n => S.units.find(u => u.Unit_Name.toUpperCase() === String(n || '').toUpperCase());
+function unitOptions(selected) {
+  return S.units.map(u => `<option value="${esc(u.Unit_Name)}" ${u.Unit_Name === selected ? 'selected' : ''}>${esc(u.Unit_Name)}</option>`).join('');
+}
+function renderUnits() {
+  $('unitsBody').innerHTML = S.units.map(u => {
+    const isBase = u.Base_Unit.toUpperCase() === u.Unit_Name.toUpperCase();
+    return `<tr><td class="title" data-label="Unit">${esc(u.Unit_Name)}</td>
+      <td data-label="Base">${isBase ? '<span class="badge bg-secondary">base</span>' : esc(u.Base_Unit)}</td>
+      <td class="text-end" data-label="Factor">${isBase ? '—' : '1 ' + esc(u.Unit_Name) + ' = ' + qtyFmt(u.Factor) + ' ' + esc(u.Base_Unit)}</td>
+      <td class="text-end full nolabel"><button class="btn btn-sm btn-outline-info me-1" onclick="editUnit('${esc(u.Unit_ID)}')">Edit</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="deleteUnit('${esc(u.Unit_ID)}')">Delete</button></td></tr>`;
+  }).join('') || '<tr class="empty"><td colspan="4" class="text-muted">No units.</td></tr>';
+  const cur = $('unBase').value;
+  $('unBase').innerHTML = '<option value="__SELF__">➕ New base unit (e.g. GRM, ML, PCS)</option>' +
+    baseUnits().map(b => `<option value="${esc(b.Unit_Name)}">${esc(b.Unit_Name)} (1 unit = ? ${esc(b.Unit_Name)})</option>`).join('');
+  if (cur) $('unBase').value = cur;
+  onUnitBaseChange();
+}
+function onUnitBaseChange() {
+  const self = $('unBase').value === '__SELF__';
+  $('unFactorWrap').style.display = self ? 'none' : 'block';
+  $('unFactorLbl').textContent = self ? '' : ('1 ' + ($('unName').value.trim().toUpperCase() || 'unit') + ' = how many ' + $('unBase').value + '?');
+}
+$('unName').addEventListener('input', onUnitBaseChange);
+function resetUnitForm() {
+  $('unId').value = ''; $('unName').value = ''; $('unFactor').value = ''; $('unBase').value = '__SELF__';
+  $('unSaveBtn').textContent = 'Add Unit'; $('unCancelBtn').classList.add('d-none');
+  $('unitFormTitle').textContent = 'Units (dropdown list)'; onUnitBaseChange();
+}
+function editUnit(id) {
+  const u = S.units.find(x => x.Unit_ID === id); if (!u) return;
+  const isBase = u.Base_Unit.toUpperCase() === u.Unit_Name.toUpperCase();
+  $('unId').value = id; $('unName').value = u.Unit_Name;
+  $('unBase').value = isBase ? '__SELF__' : u.Base_Unit; $('unFactor').value = isBase ? '' : u.Factor;
+  $('unSaveBtn').textContent = 'Update Unit'; $('unCancelBtn').classList.remove('d-none');
+  $('unitFormTitle').textContent = 'Edit unit: ' + u.Unit_Name; onUnitBaseChange();
+  $('unName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function saveUnit() {
+  const res = await run('saveUnit', { id: $('unId').value, name: $('unName').value, baseUnit: $('unBase').value, factor: $('unFactor').value });
+  if (res) { const upd = !!$('unId').value; resetUnitForm(); apply(res); toast(upd ? 'Unit updated.' : 'Unit added.'); }
+}
+async function deleteUnit(id) {
+  if (!confirm('Delete this unit?')) return;
+  const res = await run('deleteUnit', id);
+  if (res) { apply(res); toast('Unit deleted.'); }
+}
+
+function renderAll() {
+  renderUsers(); renderUnits(); renderTiles(); renderCart(); renderPending(); renderInventory(); renderMenuTab();
+  $('pendBadge').textContent = S.pending.length;
+}
+
+/* ----------------------------- ORDER TAKER ----------------------------- */
+function renderTiles() {
+  $('menuTiles').innerHTML = S.menu.map(m =>
+    `<div class="col-6 col-md-4 col-xl-3"><div class="card tile shadow-sm h-100" onclick="addCart('Item','${esc(m.Item_ID)}')">
+      <div class="card-body p-2"><div class="fw-semibold text-white">${esc(m.Item_Name)}</div><small class="text-muted">${esc(m.Category)}</small><div class="text-info fw-bold">${money(m.Selling_Price)}</div></div></div></div>`
+  ).join('') || '<div class="text-muted">No menu items yet.</div>';
+  $('dealTiles').innerHTML = S.deals.map(d =>
+    `<div class="col-6 col-md-4 col-xl-3"><div class="card tile shadow-sm h-100 border-warning" onclick="addCart('Deal','${esc(d.Deal_ID)}')">
+      <div class="card-body p-2"><div class="fw-semibold text-warning">${esc(d.Deal_Number)} ${esc(d.Deal_Name)}</div><div class="text-info fw-bold">${money(d.Selling_Price)}</div></div></div></div>`
+  ).join('') || '<div class="text-muted">No deals yet.</div>';
+}
+function addCart(type, id) {
+  const src = type === 'Deal' ? S.deals.find(d => d.Deal_ID === id) : S.menu.find(m => m.Item_ID === id);
+  if (!src) return;
+  const ex = cart.find(c => c.type === type && c.id === id);
+  if (ex) ex.qty++;
+  else cart.push({ type, id, name: type === 'Deal' ? src.Deal_Number + ' ' + src.Deal_Name : src.Item_Name, price: Number(src.Selling_Price), qty: 1 });
+  renderCart();
+}
+function chgQty(i, d) { cart[i].qty += d; if (cart[i].qty <= 0) cart.splice(i, 1); renderCart(); }
+function renderCart() {
+  $('cart').innerHTML = cart.map((c, i) =>
+    `<div class="d-flex align-items-center justify-content-between border-bottom border-secondary py-2">
+      <div class="small flex-grow-1">${esc(c.name)}<br><span class="text-muted">${money(c.price)}</span></div>
+      <div class="btn-group btn-group-sm"><button class="btn btn-outline-secondary text-white" onclick="chgQty(${i},-1)">−</button>
+      <span class="btn btn-dark disabled text-white">${c.qty}</span><button class="btn btn-outline-secondary text-white" onclick="chgQty(${i},1)">+</button></div>
+      <div class="ms-2 text-end text-info" style="width:70px">${money(c.price * c.qty)}</div></div>`
+  ).join('') || '<div class="text-muted small">Tap items to add them.</div>';
+  $('cartTotal').textContent = money(cart.reduce((s, c) => s + c.price * c.qty, 0));
+  updateCartBar();
+}
+function updateCartBar() {
+  const n = cart.reduce((s, c) => s + c.qty, 0), tot = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  $('cartBarLeft').textContent = '🛒 ' + n + (n === 1 ? ' item' : ' items') + ' · ' + money(tot);
+  $('cartBar').classList.toggle('show', !!currentUser && n > 0 && activeTab === 'order');
+}
+function goCart() { $('cartCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+async function submitOrder() {
+  if (!currentUser) return toast('Please login first!', 'danger');
+  if (!cart.length) return toast('Cart is empty.', 'danger');
+  const b = $('sendBtn'); b.disabled = true;
+  const res = await run('createOrder', { taker: $('taker').value, lines: cart.map(c => ({ type: c.type, id: c.id, qty: c.qty })) });
+  b.disabled = false;
+  if (res) { cart = []; apply(res.bootstrap); toast('Order ' + res.orderNumber + ' sent to cashier.'); }
+}
+
+/* ----------------------------- CASHIER ----------------------------- */
+function renderPending() {
+  $('pending').innerHTML = S.pending.map(o =>
+    `<div class="col-md-6 col-xl-4"><div class="card shadow-sm"><div class="card-header d-flex justify-content-between border-secondary">
+      <b class="text-info">${esc(o.Order_Number)}</b><small class="text-muted">${esc(o.Date)}</small></div>
+      <div class="card-body"><small class="text-muted">Taker: ${esc(o.Order_Taker)}</small>
+      <ul class="list-unstyled my-2">${o.lines.map(l => `<li class="d-flex justify-content-between"><span>${l.qty} × ${esc(l.name)}</span><span>${money(l.subtotal)}</span></li>`).join('')}</ul>
+      <div class="d-flex justify-content-between fw-bold fs-5 border-top border-secondary pt-2 text-warning"><span>Total</span><span>${money(o.Total_Amount)}</span></div>
+      <button class="btn btn-success w-100 mt-2" onclick="confirmPay('${esc(o.Order_ID)}', this)">Confirm Payment</button>
+      <button class="btn btn-link btn-sm text-danger w-100" onclick="cancelOrder('${esc(o.Order_ID)}')">Cancel order</button></div></div></div>`
+  ).join('') || '<div class="text-muted">No pending orders.</div>';
+}
+async function confirmPay(id, btn) {
+  if (!currentUser) return toast('Please login first!', 'danger');
+  if (btn) btn.disabled = true;
+  const res = await run('confirmPayment', id, $('cashier').value);
+  if (btn) btn.disabled = false;
+  if (!res) return;
+  apply(res.bootstrap);
+  toast('Payment confirmed. Stock deducted.');
+  printReceipt(res.receipt);
+}
+async function cancelOrder(id) {
+  if (!confirm('Cancel this order?')) return;
+  apply(await run('cancelOrder', id));
+}
+function receiptHtml(o) {
+  return `<div style="text-align:center"><b style="font-size:15px">RESTAURANT</b><br>Customer Receipt</div><hr>
+     Order ID: ${esc(o.Order_Number)}<br>Date: ${esc(o.Date)}<br>Taker: ${esc(o.Order_Taker)}<br>Cashier: ${esc(o.Cashier)}<hr>
+     <table>${o.lines.map(l => `<tr><td colspan="2">${esc(l.name)}</td></tr><tr><td>${l.qty} x ${money(l.price)}</td><td class="r">${money(l.subtotal)}</td></tr>`).join('')}</table><hr>
+     <table><tr><td><b>TOTAL</b></td><td class="r"><b>${money(o.Total_Amount)}</b></td></tr></table><hr>
+     <div style="text-align:center">Thank you! Visit again.</div>`;
+}
+function printReceipt(o) {
+  const w = $('paper').value;
+  const inner = receiptHtml(o);
+  // Android APK: native print (window.print() does not work inside an Android WebView)
+  try {
+    const bridge = window.AndroidBridge || (window.parent && window.parent.AndroidBridge);
+    if (bridge && bridge.printReceipt) {
+      bridge.printReceipt('<html><head><meta charset="utf-8"><style>body{font:12px/1.35 monospace;color:#000;margin:0;width:' + (w === '80' ? '72mm' : '48mm') + '}table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}.r{text-align:right}hr{border:0;border-top:1px dashed #000;margin:4px 0}</style></head><body>' + inner + '</body></html>', Number(w));
+      return;
+    }
+  } catch (e) { /* fall through to browser print */ }
+  $('pageStyle').textContent = `@page { size:${w}mm auto; margin:2mm; }`;
+  $('receipt').style.width = (w === '80' ? '72mm' : '48mm');
+  $('receipt').innerHTML = inner;
+  setTimeout(() => window.print(), 250);
+}
+
+/* ----------------------------- INVENTORY ----------------------------- */
+function renderInventory() {
+  $('matBody').innerHTML = S.materials.map(m => {
+    const st = Number(m.Current_Stock), low = st <= S.threshold;
+    return `<tr><td data-label="ID" class="full small text-muted">${esc(m.Material_ID)}</td>
+      <td class="title" data-label="Material">${esc(m.Material_Name)}${low ? ' ⚠️' : ''}</td><td data-label="Unit">${esc(m.Unit)}</td>
+      <td class="text-end ${st < 0 ? 'text-danger fw-bold' : ''}" data-label="Stock">${qtyFmt(st)}</td>
+      <td class="text-end" data-label="Avg Cost">${rateFmt(Math.round(Number(m.Avg_Cost) * 10000) / 10000)}</td>
+      <td class="text-end text-info" data-label="Value">${money(m.Total_Value)}</td>
+      <td class="text-end full nolabel"><button class="btn btn-sm btn-outline-info me-1" onclick="editMaterial('${esc(m.Material_ID)}')">Edit</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="deleteMaterial('${esc(m.Material_ID)}')">Delete</button></td></tr>`;
+  }).join('') || '<tr class="empty"><td colspan="7" class="text-muted">No materials yet.</td></tr>';
+
+  const mu = $('matUnit'), mcur = mu.value;
+  mu.innerHTML = '<option value="">Select unit…</option>' + unitOptions('');
+  if (mcur) mu.value = mcur;
+
+  document.querySelectorAll('#billLines .bl-mat').forEach(s => fillSelect(s, S.materials, 'Material_ID', m => m.Material_Name + ' (' + m.Unit + ')'));
+  document.querySelectorAll('#billLines .bline').forEach(linePreview);
+  billTotal();
+  $('vendorList').innerHTML = (S.vendors || []).map(v => `<option value="${esc(v)}">`).join('');
+  renderBills();
+}
+
+/* ---- material add / edit / delete ---- */
+function resetMatForm() {
+  $('matId').value = ''; $('matName').value = ''; $('matUnit').value = '';
+  $('matSaveBtn').textContent = 'Add Material'; $('matCancelBtn').classList.add('d-none'); $('matFormTitle').textContent = 'New Raw Material';
+}
+function editMaterial(id) {
+  const m = S.materials.find(x => x.Material_ID === id); if (!m) return;
+  const u = findUnit(m.Unit);
+  $('matId').value = id; $('matName').value = m.Material_Name; $('matUnit').value = u ? u.Unit_Name : m.Unit;
+  $('matSaveBtn').textContent = 'Update Material'; $('matCancelBtn').classList.remove('d-none'); $('matFormTitle').textContent = 'Edit material: ' + m.Material_Name;
+  $('matName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function saveMaterial() {
+  const id = $('matId').value;
+  const res = id ? await run('updateMaterial', id, $('matName').value, $('matUnit').value) : await run('addMaterial', $('matName').value, $('matUnit').value);
+  if (res) { resetMatForm(); apply(res); toast(id ? 'Material updated.' : 'Material added.'); }
+}
+async function deleteMaterial(id) {
+  const m = S.materials.find(x => x.Material_ID === id);
+  if (!confirm('Delete material "' + (m ? m.Material_Name : '') + '"?')) return;
+  const res = await run('deleteMaterial', id);
+  if (res) { apply(res); toast('Material deleted.'); }
+}
+
+/* ---- purchase bill form (many items per bill) ---- */
+let editRef = null;   // { id, legacy } while editing an existing bill
+function lineHtml() {
+  return `<div class="bline rounded p-2 mb-2" style="background:#0b1426;border:1px solid #1e293b">
+    <div class="d-flex gap-2 mb-2"><select class="form-select form-select-sm bl-mat" onchange="lineOnMat(this.closest('.bline'))"></select>
+      <button class="btn btn-sm btn-outline-danger" onclick="removeBillLine(this)">×</button></div>
+    <div class="row g-2">
+      <div class="col-4"><input type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm bl-qty" placeholder="Qty" oninput="linePreview(this.closest('.bline'));billTotal()"></div>
+      <div class="col-4"><select class="form-select form-select-sm bl-unit" onchange="linePreview(this.closest('.bline'));billTotal()"><option value="">Unit</option></select></div>
+      <div class="col-4"><input type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm bl-total" placeholder="Amount" oninput="linePreview(this.closest('.bline'));billTotal()"></div>
+    </div>
+    <div class="small mt-2 bl-info text-muted">Select a material.</div></div>`;
+}
+function addBillLine(d) {
+  $('billLines').insertAdjacentHTML('beforeend', lineHtml());
+  const row = $('billLines').lastElementChild;
+  fillSelect(row.querySelector('.bl-mat'), S.materials, 'Material_ID', m => m.Material_Name + ' (' + m.Unit + ')');
+  if (d) {
+    row.querySelector('.bl-mat').value = d.materialId;
+    lineOnMat(row, d.unit);
+    row.querySelector('.bl-qty').value = d.qty; row.querySelector('.bl-total').value = d.total;
+  }
+  linePreview(row); billTotal();
+}
+function removeBillLine(btn) {
+  btn.closest('.bline').remove();
+  if (!document.querySelector('#billLines .bline')) addBillLine();
+  billTotal();
+}
+function lineOnMat(row, unit) {
+  const m = S.materials.find(x => x.Material_ID === row.querySelector('.bl-mat').value);
+  const us = row.querySelector('.bl-unit');
+  if (!m) { us.innerHTML = '<option value="">Unit</option>'; }
+  else {
+    const su = findUnit(m.Unit);
+    const list = su ? S.units.filter(u => u.Base_Unit.toUpperCase() === su.Base_Unit.toUpperCase()) : [{ Unit_Name: m.Unit }];
+    us.innerHTML = list.map(u => `<option value="${esc(u.Unit_Name)}">${esc(u.Unit_Name)}</option>`).join('');
+    const pick = unit && list.find(u => u.Unit_Name.toUpperCase() === String(unit).toUpperCase());
+    us.value = pick ? pick.Unit_Name : (su ? su.Unit_Name : m.Unit);
+  }
+  linePreview(row); billTotal();
+}
+function lineCalc(row) {
+  const m = S.materials.find(x => x.Material_ID === row.querySelector('.bl-mat').value);
+  const qty = parseFloat(row.querySelector('.bl-qty').value), totalS = row.querySelector('.bl-total').value, pu = row.querySelector('.bl-unit').value;
+  if (!m || !(qty > 0) || !pu) return { m, ok: false };
+  const f = findUnit(pu), t = findUnit(m.Unit);
+  const factor = pu.toUpperCase() === String(m.Unit).toUpperCase() ? 1 : (f && t ? f.Factor / t.Factor : NaN);
+  if (!isFinite(factor)) return { m, ok: false };
+  const conv = Math.round(qty * factor * 10000) / 10000;
+  const total = totalS === '' ? null : parseFloat(totalS);
+  return { m, ok: true, qty, pu, conv, total, rate: total !== null && conv > 0 ? total / conv : null };
+}
+function linePreview(row) {
+  const c = lineCalc(row), info = row.querySelector('.bl-info');
+  if (!c.m) { info.innerHTML = 'Select a material.'; return; }
+  let t = `Stock unit <b>${esc(c.m.Unit)}</b> · now <b>${qtyFmt(c.m.Current_Stock)}</b>`;
+  if (c.ok) {
+    t += `<br>${qtyFmt(c.qty)} ${esc(c.pu)} = <b>${qtyFmt(c.conv)} ${esc(c.m.Unit)}</b>`;
+    if (c.rate !== null) t += ` · rate <b>${rateFmt(c.rate)}</b> per ${esc(c.m.Unit)}`;
+    t += `<br>Stock after: <b>${qtyFmt(Number(c.m.Current_Stock) + c.conv)} ${esc(c.m.Unit)}</b>`;
+  }
+  info.innerHTML = t;
+}
+function billTotal() {
+  let n = 0, sum = 0;
+  document.querySelectorAll('#billLines .bline').forEach(r => {
+    if (r.querySelector('.bl-mat').value) n++;
+    sum += parseFloat(r.querySelector('.bl-total').value) || 0;
+  });
+  $('billSummary').innerHTML = `<div class="row-l"><span>Items</span><span><b>${n}</b></span></div><div class="row-l"><span>Bill total</span><span><b>${money(sum)}</b></span></div>`;
+}
+function resetBillForm() {
+  editRef = null;
+  $('billNo').value = ''; $('billVendor').value = ''; $('billDate').value = localDate(new Date());
+  $('billLines').innerHTML = ''; addBillLine();
+  $('billTitle').textContent = 'Stock In — Purchase Bill'; $('billSaveBtn').textContent = 'Save Bill'; $('billCancelBtn').classList.add('d-none');
+}
+async function saveBill() {
+  const lines = []; const rows = [...document.querySelectorAll('#billLines .bline')];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], mat = r.querySelector('.bl-mat').value, qty = r.querySelector('.bl-qty').value, total = r.querySelector('.bl-total').value;
+    if (!mat && qty === '' && total === '') continue;
+    if (!mat) return toast('Item ' + (i + 1) + ': select a material.', 'danger');
+    if (!(parseFloat(qty) > 0)) return toast('Item ' + (i + 1) + ': enter quantity.', 'danger');
+    if (total === '') return toast('Item ' + (i + 1) + ': enter the amount paid.', 'danger');
+    lines.push({ materialId: mat, qty, unit: r.querySelector('.bl-unit').value, total });
+  }
+  if (!$('billVendor').value.trim()) return toast('Enter vendor name.', 'danger');
+  if (!lines.length) return toast('Add at least one item.', 'danger');
+  const res = await run('saveBill', {
+    billId: editRef && !editRef.legacy ? editRef.id : '', legacyId: editRef && editRef.legacy ? editRef.id : '',
+    billNo: $('billNo').value, vendor: $('billVendor').value, billDate: $('billDate').value,
+    user: currentUser ? currentUser.Username : '', lines
+  });
+  if (res) { const upd = !!editRef; resetBillForm(); apply(res); toast(upd ? 'Bill updated.' : 'Bill saved. Stock updated.'); }
+}
+function editBill(id) {
+  const b = S.bills.find(x => x.id === id); if (!b) return;
+  editRef = { id: b.id, legacy: b.legacy };
+  $('billNo').value = b.billNo; $('billVendor').value = b.vendor; $('billDate').value = b.date || localDate(new Date());
+  $('billLines').innerHTML = '';
+  b.lines.forEach(l => addBillLine({ materialId: l.materialId, unit: l.enteredUnit, qty: l.enteredQty, total: l.total }));
+  $('billTitle').textContent = 'Edit bill ' + (b.billNo || '(old entry)'); $('billSaveBtn').textContent = 'Update Bill'; $('billCancelBtn').classList.remove('d-none');
+  $('billCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function deleteBill(id) {
+  if (!confirm('Delete this bill? The stock it added will be reduced again.')) return;
+  const res = await run('deleteBill', id);
+  if (res) { if (editRef && editRef.id === id) resetBillForm(); apply(res); toast('Bill deleted. Stock adjusted.'); }
+}
+function renderBills() {
+  const q = ($('billSearch').value || '').trim().toLowerCase();
+  const list = (S.bills || []).filter(b => !q || (b.billNo + ' ' + b.vendor + ' ' + b.date + ' ' + b.lines.map(l => l.material).join(' ')).toLowerCase().includes(q));
+  $('billsList').innerHTML = list.map(b => `
+    <div class="card mb-2"><div class="card-body p-2">
+      <div class="d-flex justify-content-between align-items-start gap-2" style="cursor:pointer" onclick="this.parentElement.querySelector('.bill-lines').classList.toggle('d-none')">
+        <div><div class="fw-bold text-white">${b.legacy ? 'Old entry (no bill info)' : 'Bill ' + esc(b.billNo || '—') + ' · ' + esc(b.vendor)}</div>
+          <small class="text-muted">${esc(b.date)} · ${b.lines.length} item${b.lines.length === 1 ? '' : 's'} · tap to see items</small></div>
+        <div class="text-end text-info fw-bold">${money(b.total)}</div></div>
+      <div class="bill-lines d-none mt-2">${b.lines.map(l => `<div class="d-flex justify-content-between border-top border-secondary py-1 small">
+          <span>${esc(l.material)}<br><span class="text-muted">${qtyFmt(l.enteredQty)} ${esc(l.enteredUnit)} = ${qtyFmt(l.qty)} ${esc(l.stockUnit)} · rate ${rateFmt(l.rate)}</span></span>
+          <span class="text-info">${money(l.total)}</span></div>`).join('')}</div>
+      <div class="mt-2"><button class="btn btn-sm btn-outline-info me-1" onclick="editBill('${esc(b.id)}')">Edit</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="deleteBill('${esc(b.id)}')">Delete</button></div>
+    </div></div>`).join('') || '<div class="text-muted">No bills found.</div>';
+}
+
+/* ----------------------------- MENU & DEALS ----------------------------- */
+function renderMenuTab() {
+  $('menuBody').innerHTML = S.menu.map(m => {
+    const p = Number(m.Selling_Price), c = Number(m.Recipe_Cost);
+    return `<tr><td class="title" data-label="Item">${esc(m.Item_Name)}</td><td data-label="Category">${esc(m.Category)}</td><td class="text-end" data-label="Cost">${money(c)}</td><td class="text-end" data-label="Price">${money(p)}</td><td class="text-end text-success" data-label="Margin">${p ? ((p - c) / p * 100).toFixed(0) : 0}%</td></tr>`;
+  }).join('') || '<tr class="empty"><td colspan="5" class="text-muted">No items yet.</td></tr>';
+  $('dealBody').innerHTML = S.deals.map(d =>
+    `<tr><td data-label="#">${esc(d.Deal_Number)}</td><td class="title" data-label="Deal">${esc(d.Deal_Name)}</td><td class="small full" data-label="Items">${d.items.map(i => i.Quantity + '× ' + esc(i.Item_Name)).join(', ')}</td><td class="text-end" data-label="Cost">${money(d.Total_Cost)}</td><td class="text-end" data-label="Price">${money(d.Selling_Price)}</td></tr>`
+  ).join('') || '<tr class="empty"><td colspan="5" class="text-muted">No deals yet.</td></tr>';
+  $('nextDeal').textContent = 'Next: ' + S.nextDeal;
+  document.querySelectorAll('#recipeRows select').forEach(s => fillSelect(s, S.materials, 'Material_ID', m => m.Material_Name + ' (' + m.Unit + ')'));
+  document.querySelectorAll('#dealRows select').forEach(s => fillSelect(s, S.menu, 'Item_ID', m => m.Item_Name));
+  if (!document.querySelector('#recipeRows .rrow')) addRecipeRow();
+  if (!document.querySelector('#dealRows .rrow')) addDealRow();
+}
+function fillSelect(sel, list, key, label) {
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">Select…</option>' + list.map(o => `<option value="${esc(o[key])}">${esc(label(o))}</option>`).join('');
+  sel.value = cur;
+}
+function rowHtml(cls) { return `<div class="rrow d-flex gap-2 mb-2"><select class="form-select form-select-sm sel ${cls}"></select>
+  <input type="number" inputmode="decimal" step="any" min="0" class="form-control form-control-sm qty ${cls}" style="max-width:110px" placeholder="Qty">
+  <button class="btn btn-sm btn-outline-danger" onclick="this.parentElement.remove();calcDealCost()">×</button></div>`; }
+function addRecipeRow() {
+  $('recipeRows').insertAdjacentHTML('beforeend', rowHtml('rc'));
+  const row = $('recipeRows').lastElementChild, sel = row.querySelector('select'), inp = row.querySelector('input');
+  fillSelect(sel, S.materials, 'Material_ID', m => m.Material_Name + ' (' + m.Unit + ')');
+  sel.addEventListener('change', () => { const m = S.materials.find(x => x.Material_ID === sel.value); inp.placeholder = m ? 'Qty in ' + m.Unit : 'Qty'; });
+}
+function addDealRow() {
+  $('dealRows').insertAdjacentHTML('beforeend', rowHtml('dl'));
+  const row = $('dealRows').lastElementChild;
+  fillSelect(row.querySelector('select'), S.menu, 'Item_ID', m => m.Item_Name);
+  row.querySelectorAll('select,input').forEach(e => e.addEventListener('input', calcDealCost));
+}
+function dealLines() {
+  return [...document.querySelectorAll('#dealRows .rrow')].map(r => ({ itemId: r.querySelector('select').value, qty: r.querySelector('input').value }));
+}
+function calcDealCost() {
+  let c = 0;
+  dealLines().forEach(l => { const m = S.menu.find(x => x.Item_ID === l.itemId); if (m) c += Number(m.Recipe_Cost) * (Number(l.qty) || 0); });
+  $('dCost').textContent = money(c);
+}
+async function saveMenuItem() {
+  const recipe = [...document.querySelectorAll('#recipeRows .rrow')].map(r => ({ materialId: r.querySelector('select').value, qty: r.querySelector('input').value }));
+  const res = await run('saveMenuItem', { name: $('miName').value, category: $('miCat').value, price: $('miPrice').value, recipe });
+  if (res) { apply(res); ['miName', 'miCat', 'miPrice'].forEach(i => $(i).value = ''); $('recipeRows').innerHTML = ''; addRecipeRow(); toast('Menu item saved.'); }
+}
+async function saveDeal() {
+  const res = await run('saveDeal', { name: $('dName').value, price: $('dPrice').value, items: dealLines() });
+  if (res) { apply(res); $('dName').value = ''; $('dPrice').value = ''; $('dealRows').innerHTML = ''; addDealRow(); calcDealCost(); toast('Deal saved.'); }
+}
+
+/* ----------------------------- DASHBOARD ----------------------------- */
+async function loadDash() {
+  const d = await run('getDashboard', $('dStart').value, $('dEnd').value);
+  if (!d) return;
+  const card = (t, v, colorHex) => `<div class="col-6 col-lg-3"><div class="card kpi-card shadow-sm p-3"><div class="kpi-title">${t}</div><div class="kpi-value mt-1" style="color:${colorHex};">${v}</div></div></div>`;
+  const ordersSummaryStr = `${d.paidOrdersCount} Paid | ${d.cancelledOrdersCount} Cancelled | ${d.pendingOrdersCount} Pend (Tot: ${d.totalOrdersCount})`;
+  $('kpis').innerHTML =
+    card('Total Sales', money(d.sales), '#38bdf8') + card('COGS', money(d.cogs), '#cbd5e1') +
+    card('Net Profit', money(d.profit), d.profit >= 0 ? '#4ade80' : '#f87171') + card('Orders Breakdown', ordersSummaryStr, '#facc15');
+  $('dealSalesBody').innerHTML = d.dealSales.map(ds => `<tr><td class="title fw-bold text-warning" data-label="Deal">${esc(ds.name)}</td><td class="text-end" data-label="Qty sold">${ds.qty}</td><td class="text-end text-info fw-bold" data-label="Sale value">${money(ds.value)}</td></tr>`).join('')
+    || '<tr class="empty"><td colspan="3" class="text-muted">No deals sold in selected date range.</td></tr>';
+  $('itemSalesBody').innerHTML = d.itemSales.map(is => `<tr><td class="title fw-bold text-white" data-label="Item">${esc(is.name)}</td><td class="full" data-label="Category"><span class="badge bg-secondary">${esc(is.category)}</span></td><td class="text-end" data-label="Qty sold">${is.qty}</td><td class="text-end text-info fw-bold" data-label="Sale value">${money(is.value)}</td></tr>`).join('')
+    || '<tr class="empty"><td colspan="4" class="text-muted">No items sold in selected date range.</td></tr>';
+  $('stockReportBody').innerHTML = d.stockReport.map(s => `<tr><td class="title fw-bold text-white" data-label="Material">${esc(s.name)} <small class="text-muted">(${esc(s.unit)})</small></td><td class="d-none d-md-table-cell" data-label="Unit">${esc(s.unit)}</td>
+      <td class="text-end" data-label="Opening">${qtyFmt(s.opening)}</td><td class="text-end" style="color:#4ade80;" data-label="Received">+${qtyFmt(s.received)}</td>
+      <td class="text-end" style="color:#f87171;" data-label="Used">-${qtyFmt(s.used)}</td><td class="text-end fw-bold" style="color:#38bdf8;" data-label="Closing stock">${qtyFmt(s.closing)}</td></tr>`).join('')
+    || '<tr class="empty"><td colspan="6" class="text-muted">No stock data available.</td></tr>';
+  $('lowBody').innerHTML = d.lowStock.map(m => `<tr><td class="title text-warning" data-label="Material">${esc(m.Material_Name)}</td><td class="text-end text-danger fw-bold" data-label="Stock">${qtyFmt(m.Current_Stock)}</td><td data-label="Unit">${esc(m.Unit)}</td></tr>`).join('')
+    || '<tr class="empty"><td colspan="3" class="text-success">All materials above threshold (' + d.threshold + ').</td></tr>';
+}
+document.querySelectorAll('#tabs [data-tab]').forEach(b => b.addEventListener('shown.bs.tab', e => {
+  activeTab = e.target.dataset.tab;
+  updateCartBar();
+  if (activeTab === 'dash') loadDash();
+  e.target.scrollIntoView({ inline: 'center', block: 'nearest' });
+}));
+setInterval(() => { if (!currentUser) return; if (activeTab === 'cashier') reload(); if (activeTab === 'dash') loadDash(); }, 20000);
+$('dStart').value = $('dEnd').value = localDate(new Date());
+$('billDate').value = localDate(new Date());
+addBillLine();
+</script>
+</body>
+</html>
+
